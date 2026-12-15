@@ -2593,6 +2593,27 @@ cmd_doctor() {
       row warn "clone:$id" "$name runs $pname $v" "$pname $pv is installed; $name catches up the next time it starts."
     fi
   done
+  # Two Claude profiles signed in to one account share Claude's device
+  # identity on this Mac, so the one opened last takes the other's link to
+  # Claude chat (its local MCP servers) and Remote Control. Claude Desktop
+  # keeps the account it's signed in to in config.json. Only the profiles'
+  # names are shown, never the account.
+  typeset -A on_account
+  local acct
+  for d in "$PROFILES_DIR"/*(N/); do
+    [[ "$(provider_of_profile "$d")" == claude ]] || continue
+    acct=$(plutil -extract lastKnownAccountUuid raw -o - "$d/config.json" 2>/dev/null) || continue
+    [[ -n "$acct" ]] && on_account[$acct]+="${d:t}"$'\n'
+  done
+  local -a same names
+  for acct in "${(@k)on_account}"; do
+    same=(${(of)on_account[$acct]})
+    (( ${#same} > 1 )) || continue
+    names=()
+    for id in "${same[@]}"; do names+=("$(profile_label "$PROFILES_DIR/$id")"); done
+    row warn "account:${(j:,:)same}" "${(j:, :)names[1,-2]} and ${names[-1]} use the same Claude account" \
+      "Open together, only the one opened last reaches its local MCP servers from Claude chat, and Remote Control goes to it. Sign one in to another account, or open one at a time."
+  done
   for id in "${(@ko)uerr}"; do
     a="${uerr[$id]}" name="${ulabel[$id]}"
     case "$a" in

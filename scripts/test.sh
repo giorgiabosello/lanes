@@ -228,6 +228,15 @@ mkdir -p "$sandbox/Library/Application Support/Lanes/profiles/Orphan"
 check "doctor: a missing launcher fails" sh -c '! HOME="$1" LANES_WATCH_LABEL="$2" zsh "$3" doctor >/dev/null 2>&1' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
 check "doctor: flags it with a fix" doctor_says fail "launcher:Orphan"
 rmdir "$sandbox/Library/Application Support/Lanes/profiles/Orphan"
+# Two Claude profiles on one account: a warning naming both, never the account.
+acct_dir="$sandbox/Library/Application Support/Lanes/profiles"
+mkdir -p "$acct_dir/Twin"
+for d in Test Twin; do print '{"lastKnownAccountUuid":"00000000-test"}' > "$acct_dir/$d/config.json"; done
+check "doctor: two profiles on one account warn" doctor_says warn "account:Test,Twin"
+check "doctor: the warning doesn't show the account" sh -c '! HOME="$1" LANES_WATCH_LABEL="$2" zsh "$3" doctor --tsv | grep -q 00000000-test' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
+print '{"lastKnownAccountUuid":"11111111-test"}' > "$acct_dir/Twin/config.json"
+check "doctor: different accounts don't" sh -c '! HOME="$1" LANES_WATCH_LABEL="$2" zsh "$3" doctor --tsv | grep -q "	account:"' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
+rm -rf "$acct_dir/Twin" "$acct_dir/Test/config.json"
 # A ChatGPT profile, where ChatGPT is installed (its app is only read).
 if [[ -d /Applications/ChatGPT.app ]]; then
   lanes_sb() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" "$@" }
