@@ -1472,11 +1472,12 @@ cmd_claude() {
   print -u2 -- "ℹ Claude Code on $display"
   # The lane's shared memory: Claude Code doesn't read Desktop's config, and
   # writing it into claude-config would show it twice in the Code tab. Not
-  # before a subcommand, which takes its own options.
+  # before a subcommand, which takes its own options. With "=": the option
+  # takes several values, and would read a prompt after it as another one.
   local tool
   if [[ -f "$data_dir/$MEMORY_MARK" ]] && tool=$(ensure_mcp_tool) &&
      ! (( ${${(s: :)CLAUDE_SUBCOMMANDS}[(Ie)${1:-}]} )); then
-    set -- --mcp-config "$(memory_mcp_json "$tool" "${data_dir:t}")" "$@"
+    set -- "--mcp-config=$(memory_mcp_json "$tool" "${data_dir:t}")" "$@"
   fi
   exec env "$(provider_value claude config_env)=$cfg" "$cli" "$@"
 }
@@ -1777,6 +1778,8 @@ memory_config_toml() {
     return 0
   fi
   [[ -f "$file" && ! -e "$file.lanes-backup" ]] && cp "$file" "$file.lanes-backup"
+  # A lane that was never opened has no codex-home yet.
+  mkdir -p "${file:h}" 2>/dev/null || { print -- failed; return 0 }
   local tmp="$file.lanes-new-$$"
   {
     if [[ -f "$file" ]]; then

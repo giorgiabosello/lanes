@@ -44,9 +44,10 @@ check "claude: passes args without --" cli_says "$work_cfg --version" claude wor
 check "claude: default clears CLAUDE_CONFIG_DIR" sh -c 'CLAUDE_CONFIG_DIR=/x HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude default 2>/dev/null | grep -qx "unset "' _ "$cli_home"
 check "claude: --best picks the roomiest" cli_says "$work_cfg " claude --best
 # With shared memory on, Claude Code gets the server with --mcp-config (built
-# from this checkout), except before a subcommand.
+# from this checkout), except before a subcommand. One word, with "=": the
+# option takes several values, and would swallow a prompt after it.
 print on > "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
-check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config {\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} -p hi"' _ "$cli_home"
+check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config={\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} -p hi"' _ "$cli_home"
 check "claude: but not before a subcommand" cli_says "$work_cfg mcp list" claude work -- mcp list
 rm "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
 check "claude: unknown profile fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude ghost' _ "$cli_home"
@@ -288,6 +289,8 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   check "chatgpt: a Claude profile writes no provider file" test ! -e "$sandbox/Library/Application Support/Lanes/profiles/Test/.lanes-provider"
   check "chatgpt: doctor checks ChatGPT is installed" doctor_says ok chatgpt
   gpt_toml="$gpt_dir/codex-home/config.toml"
+  check "chatgpt: memory on works before its first launch, with no codex-home" sh -c '[ ! -e "${3%/*}" ] && HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt && grep -qx "\[mcp_servers.lanes\]" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
+  rm -f "$gpt_dir/.lanes-memory"
   mkdir -p "${gpt_toml:h}"
   printf 'model = "x"' > "$gpt_toml"
   check "chatgpt: memory on adds an [mcp_servers.lanes] table" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt && grep -qx "\[mcp_servers.lanes\]" "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
