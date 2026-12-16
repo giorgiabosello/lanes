@@ -343,6 +343,7 @@ struct WhatsNewView: View {
         switch tab {
         case .status: "See what Lanes depends on, and fix what's off."
         case .alerts: "Pick the levels your alerts fire at."
+        case .memory: "Give the lanes of one color a shared memory."
         case .shortcuts: "Keyboard shortcuts that work from any app."
         case .updates: "How Lanes keeps itself up to date."
         case .general: "Login, usage checks and link routing."

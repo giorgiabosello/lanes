@@ -1477,7 +1477,9 @@ cmd_claude() {
   # recall is allowed up front: `-p` runs can't ask, and it only reads this
   # color's notes. remember and forget still ask.
   local tool
-  if [[ -f "$data_dir/$MEMORY_MARK" ]] && tool=$(ensure_mcp_tool) &&
+  memory_snapshot "$data_dir"
+  # Never for the memory's own extractor, which runs without MCP servers.
+  if [[ -f "$data_dir/$MEMORY_MARK" && -z "${LANES_MEMORY_EXTRACTOR:-}" ]] && tool=$(ensure_mcp_tool) &&
      ! (( ${${(s: :)CLAUDE_SUBCOMMANDS}[(Ie)${1:-}]} )); then
     set -- "--mcp-config=$(memory_mcp_json "$tool" "${data_dir:t}")" --allowedTools=mcp__lanes__recall "$@"
   fi
@@ -1532,6 +1534,7 @@ cmd_codex() {
   home="$data_dir/$(provider_value chatgpt config_dir)"
   mkdir -p "$home"
   print -u2 -- "ℹ Codex on $display"
+  memory_snapshot "$data_dir"
   exec env "$(provider_value chatgpt config_env)=$home" "$cli" "$@"
 }
 
@@ -1660,13 +1663,15 @@ MEMORY_DIR="$DATA_DIR/memory"
 MEMORY_MARK=".lanes-memory"
 # Present: every lane created from now on starts with the memory on.
 MEMORY_NEW_LANES="$DATA_DIR/.memory-new-lanes"
+# Present: the Stop hook doesn't start the extractor.
+MEMORY_EXTRACTOR_OFF="$DATA_DIR/.memory-extractor-off"
 
 # Compiles lanes-mcp to $1 from a repo checkout. Needs swiftc.
 build_mcp() {
   local src="${SCRIPT_PATH:h:h}"
   command -v swiftc >/dev/null 2>&1 || return 1
   [[ -f "$src/mcp/LanesMCP.swift" && -f "$src/app/Memory.swift" ]] || return 1
-  swift_compile "$1" -parse-as-library "$src/app/Memory.swift" "$src/mcp/LanesMCP.swift" || return 1
+  swift_compile "$1" -parse-as-library "$src/app/Memory.swift" "$src"/mcp/*.swift || return 1
   /usr/bin/codesign --force --sign - --identifier "$BUNDLE_PREFIX.mcp" "$1" 2>/dev/null || true
 }
 
@@ -1676,7 +1681,10 @@ build_mcp() {
 ensure_mcp_tool() {
   local src="${SCRIPT_PATH:h:h}" m prebuilt=""
   if [[ -f "$src/mcp/LanesMCP.swift" ]]; then
-    if [[ ! -x "$MCP_TOOL" || "$src/mcp/LanesMCP.swift" -nt "$MCP_TOOL" || "$src/app/Memory.swift" -nt "$MCP_TOOL" ]]; then
+    local f stale=0
+    [[ -x "$MCP_TOOL" ]] || stale=1
+    for f in "$src/app/Memory.swift" "$src"/mcp/*.swift(N); do [[ "$f" -nt "$MCP_TOOL" ]] && stale=1; done
+    if (( stale )); then
       with_lock "$CACHE_DIR/.mcp.lock" install_mcp_tool "" || return 1
     fi
   else
@@ -1845,11 +1853,110 @@ memory_mcp_json() {
   print -r -- "{\"mcpServers\":{\"lanes\":{\"command\":\"${tool//\"/\\\"}\",\"args\":[\"--lane\",\"${lane//\"/\\\"}\"]}}}"
 }
 
+# The hooks: Claude Code's settings.json in claude-config (the terminal and
+# the app's Code tab), Codex's hooks.json in codex-home (the
+# terminal and Work's local chats; its cloud chats don't run them). Unlike the server's entry, a running app doesn't own these
+# files, so they change at once. Only entries that run lanes-mcp are ever
+# added or removed. Prints on, off, added, removed, invalid or failed.
+memory_hooks_file() {
+  case "$(named_provider_of_profile "$1")" in
+    chatgpt) print -r -- "$(config_dir_of_profile "$1")/hooks.json" ;;
+    *)       print -r -- "$(config_dir_of_profile "$1")/settings.json" ;;
+  esac
+}
+
+# A shell word: the hooks' commands run through a shell.
+shell_quote() {
+  print -r -- "${(qq)1}"
+}
+
+memory_hooks() {
+  local mode="$1" d="$2" tool="${3:-}" file lanes prompt_cmd stop_cmd
+  file=$(memory_hooks_file "$d")
+  lanes=$(stable_lanes_path)
+  if [[ -n "$tool" ]]; then
+    prompt_cmd="$(shell_quote "$tool") hook prompt --lane $(shell_quote "${d:t}") --lanes $(shell_quote "$lanes")"
+    stop_cmd="$(shell_quote "$tool") hook stop --lane $(shell_quote "${d:t}") --lanes $(shell_quote "$lanes")"
+  fi
+  mkdir -p "${file:h}" 2>/dev/null
+  osascript -l JavaScript - "$mode" "$file" "${prompt_cmd:-}" "${stop_cmd:-}" <<'JS'
+ObjC.import('Foundation')
+function run([mode, link, promptCmd, stopCmd]) {
+  const fm = $.NSFileManager.defaultManager
+  // A settings.json that's a link (dotfiles kept in a repo) stays one.
+  const file = $(link).stringByResolvingSymlinksInPath.js
+  const read = p => fm.fileExistsAtPath(p) ? $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null).js : null
+  const write = (p, s) => $(s).writeToFileAtomicallyEncodingError(p, true, $.NSUTF8StringEncoding, null)
+  const text = read(file)
+  let json = {}
+  if (text !== null && text.trim()) {
+    try { json = JSON.parse(text) } catch (e) { return 'invalid' }
+    if (typeof json !== 'object' || json === null || Array.isArray(json)) return 'invalid'
+  }
+  const hooks = json.hooks
+  if (hooks !== undefined && (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks))) return 'invalid'
+  const ours = h => h && typeof h.command === 'string' && /lanes-mcp' hook (prompt|stop) /.test(h.command)
+  const isOurs = g => g && Array.isArray(g.hooks) && g.hooks.length > 0 && g.hooks.every(ours)
+  const has = ev => Array.isArray((hooks || {})[ev]) && hooks[ev].some(isOurs)
+  const state = has('UserPromptSubmit') && has('Stop') ? 'on' : (has('UserPromptSubmit') || has('Stop')) ? 'partial' : 'off'
+  if (mode === 'status') return state === 'partial' ? 'on' : state
+  if (mode === 'on' && state === 'on') return 'on'
+  if (mode === 'off' && state === 'off') return 'off'
+  const next = Object.assign({}, hooks || {})
+  for (const ev of ['UserPromptSubmit', 'Stop']) {
+    if (Array.isArray(next[ev])) next[ev] = next[ev].filter(g => !isOurs(g))
+    if (mode === 'on') {
+      const cmd = ev === 'Stop' ? stopCmd : promptCmd
+      next[ev] = (Array.isArray(next[ev]) ? next[ev] : []).concat([{ hooks: [{ type: 'command', command: cmd }] }])
+    }
+    if (Array.isArray(next[ev]) && !next[ev].length) delete next[ev]
+  }
+  if (Object.keys(next).length) json.hooks = next; else delete json.hooks
+  // A copy, not a new file: it keeps a private file's permissions.
+  if (text !== null && !fm.fileExistsAtPath(link + '.lanes-backup')) fm.copyItemAtPathToPathError(file, link + '.lanes-backup', null)
+  return write(file, JSON.stringify(json, null, 2) + '\n') ? (mode === 'on' ? 'added' : 'removed') : 'failed'
+}
+JS
+}
+
+# The snapshot as the memory is now, for a session about to start: another
+# lane may have added a memory, or the user deleted one. Not for the
+# extractor, which runs inside a session that has just done it.
+memory_snapshot() {
+  local tool
+  [[ -f "$1/$MEMORY_MARK" && -z "${LANES_MEMORY_EXTRACTOR:-}" ]] || return 0
+  tool=$(ensure_mcp_tool) || return 0
+  "$tool" snapshot --lane "${1:t}" </dev/null >/dev/null 2>&1 || true
+}
+
+# The hooks and the snapshot follow .lanes-memory. Quiet: a launch or a
+# `lanes memory` never fails over them.
+memory_agent_sync() {
+  local d="$1" tool
+  if [[ -f "$d/$MEMORY_MARK" ]]; then
+    tool=$(ensure_mcp_tool) || return 0
+    memory_hooks on "$d" "$tool" >/dev/null 2>&1 || true
+    "$tool" snapshot --lane "${d:t}" </dev/null >/dev/null 2>&1 || true
+  else
+    local file
+    file=$(memory_hooks_file "$d")
+    if [[ -f "$file" ]] && grep -qF -- "$MCP_NAME" "$file" 2>/dev/null; then
+      memory_hooks off "$d" >/dev/null 2>&1 || true
+    fi
+    # The snapshot's file names it, so a lane that never had one costs a grep.
+    file="$(config_dir_of_profile "$d")/$([[ "$(named_provider_of_profile "$d")" == chatgpt ]] && print AGENTS.md || print CLAUDE.md)"
+    if [[ -f "$file" ]] && grep -qF -- "lanes-memory:start" "$file" 2>/dev/null && tool=$(ensure_mcp_tool); then
+      "$tool" snapshot --lane "${d:t}" --clear </dev/null >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
 # At launch, while the lane's app isn't running: its config follows
 # .lanes-memory. Quiet: a launch never fails over memory. A lane that never
 # had memory costs one grep.
 memory_sync() {
   local d="$1" tool file
+  memory_agent_sync "$d"
   if [[ -f "$d/$MEMORY_MARK" ]]; then
     tool=$(ensure_mcp_tool) || return 0
     memory_config on "$d" "$tool" >/dev/null 2>&1 || true
@@ -1900,6 +2007,22 @@ memory_profile() {
 cmd_memory() {
   local mode=status tsv=0 d
   local -a dirs
+  # `lanes memory extractor [on|off]`: whether the Stop hook saves facts on
+  # its own. On unless turned off.
+  if [[ "${1:-}" == extractor ]]; then
+    case "${2:-status}" in
+      on)  rm -f "$MEMORY_EXTRACTOR_OFF" ;;
+      off) mkdir -p "$DATA_DIR" && : > "$MEMORY_EXTRACTOR_OFF" ;;
+      status) ;;
+      *) err "Usage: lanes memory extractor [on|off]" ;;
+    esac
+    if [[ -f "$MEMORY_EXTRACTOR_OFF" ]]; then
+      info "Lanes doesn't save facts on its own; the apps' models still can. Turn it on with: lanes memory extractor on"
+    else
+      ok "After each message, Lanes asks the lane's own model for new facts and saves them (paused near a limit)."
+    fi
+    return 0
+  fi
   # `lanes memory new-lanes [on|off]`: whether lanes add turns it on.
   if [[ "${1:-}" == new-lanes ]]; then
     case "${2:-status}" in
@@ -1939,6 +2062,7 @@ cmd_memory() {
   local -a rows
   for d in "${dirs[@]}"; do
     state=$(memory_profile "$mode" "$d" "$tool")
+    [[ "$mode" == status ]] || memory_agent_sync "$d"
     name=$(display_of_profile "$d")
     provider=$(named_provider_of_profile "$d")
     color=$(color_of_profile "$d")
@@ -1966,6 +2090,15 @@ cmd_memory() {
   done
   [[ "$mode" == status && "$rows" == *$'\toff\t'* ]] && info "Turn it on with: lanes memory on [<name>…]"
   [[ "$mode" != status ]] && info "Memories are markdown files in $MEMORY_DIR/<color>/."
+  # Codex runs a hook only once the user trusts it, and Lanes never does
+  # that for them.
+  if [[ "$mode" == on ]]; then
+    for line in "${rows[@]}"; do
+      f=("${(@ps:\t:)line}")
+      [[ "${f[2]}" == chatgpt && "${f[3]}" == (on|added|pending-on) ]] || continue
+      info "ChatGPT ${f[1]}: Codex asks once to trust Lanes' hooks. Run lanes codex chatgpt:$(slugify "${f[1]}") and choose Trust all and continue, or review them in ChatGPT's Settings → Hooks. Work's cloud chats don't run them; there the model uses the memory itself."
+    done
+  fi
   return $failed
 }
 
@@ -2514,6 +2647,8 @@ cmd_color() {
   claude_app=$(find_provider_app "$provider")
 
   print -- "$color" > "$data_dir/.lanes-color"
+  # The snapshot holds the old color's memories, and nothing crosses colors.
+  memory_snapshot "$data_dir"
   ok "Color for '$display' set to $color."
 
   if [[ -f "$app_path/Contents/Resources/applet.icns" ]]; then
@@ -3191,6 +3326,8 @@ SHARED MEMORY
                                    Give the lanes' apps a memory shared by every
                                    lane of the same color (an MCP server, lanes-mcp)
   lanes memory new-lanes [on|off]  Whether lanes created from now on start with it
+  lanes memory extractor [on|off]  Whether Lanes saves facts from each message on
+                                   its own (the lane's own model; on by default)
 
 MAINTENANCE
   lanes doctor [--fix] [--tsv]     Check Claude, the app, launchers, watchdog,

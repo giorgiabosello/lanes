@@ -274,11 +274,62 @@ check "memory: remember saves a file" sh -c '[ -n "$(printf "%s" "$1" | grep "Sa
 check "memory: the same color recalls it" sh -c 'printf "%s" "$1" | grep -q "Bianchi pays at 60 days"' _ "$(mcp_call Twin recall '{"query":"bianchi"}')"
 check "memory: another color doesn't" sh -c '! printf "%s" "$1" | grep -q "Bianchi"' _ "$(mcp_call Other recall '{"query":"bianchi"}')"
 check "memory: a lane that isn't a profile gets an error" sh -c 'printf "%s" "$1" | grep -q "isError"' _ "$(mcp_call ../x recall '{}')"
+# The hooks: in Claude Code's settings.json, and they add the matches to a
+# message's context; the Stop hook's extractor saves what the lane's own
+# model (here a stand-in lanes) picks out, and the snapshot lists it.
+hooks_cfg="$acct_dir/Test/claude-config/settings.json"
+check "memory: hooks registered in Claude Code's settings" sh -c 'grep -q "lanes-mcp'"'"' hook prompt" "$1" && grep -q "lanes-mcp'"'"' hook stop" "$1"' _ "$hooks_cfg"
+check "memory: the prompt hook adds matching memories" sh -c 'printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t1\"}" | HOME="$1" "$2" hook prompt --lane Test | grep -q "additionalContext.*Bianchi pays at 60 days"' _ "$sandbox" "$mem_tool"
+print -r -- '#!/bin/sh
+printf "%s\n" "$@" > "$0.args"
+echo "[\"Rossi wants estimates in person-days.\"]"' > "$sandbox/fake-lanes"
+chmod +x "$sandbox/fake-lanes"
+printf '%s' '{"prompt":"Rossi wants estimates in person-days","session_id":"t2"}' | HOME="$sandbox" "$mem_tool" hook prompt --lane Test >/dev/null
+printf '%s' '{"session_id":"t2"}' | HOME="$sandbox" "$mem_tool" hook stop --lane Test --lanes "$sandbox/fake-lanes"
+# Only the color folders: the message itself waits in memory/.pending.
+saved_by_extractor() { grep -l "Rossi wants estimates" "$sandbox/Library/Application Support/Lanes/memory/"*/*.md 2>/dev/null | head -1 }
+for i in {1..50}; do [[ -n "$(saved_by_extractor)" ]] && break; sleep 0.1; done
+check "memory: the extractor saves what the model picked out" sh -c 'grep -q "tags: auto" "$1"' _ "$(saved_by_extractor)"
+check "memory: the extractor's model gets no tools" grep -qx -- "--tools=" "$sandbox/fake-lanes.args"
+check "memory: the snapshot lists it in CLAUDE.md" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_sb_color() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" color test "$1" >/dev/null 2>&1 }
+mem_color=$(cat "$acct_dir/Test/.lanes-color" 2>/dev/null || echo orange)
+lanes_sb_color pink
+check "memory: another color's memories leave CLAUDE.md with the color" sh -c '[ "$(cat "$1")" = pink ] && ! grep -q "Rossi" "$2"' _ "$acct_dir/Test/.lanes-color" "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_sb_color "$mem_color"
+check "memory: and come back with it" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: no extraction with the extractor off" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor off >/dev/null && printf "%s" "{\"prompt\":\"Verdi pays cash\",\"session_id\":\"t3\"}" | HOME="$1" "$3" hook prompt --lane Test >/dev/null && printf "%s" "{\"session_id\":\"t3\"}" | HOME="$1" "$3" hook stop --lane Test --lanes "$1/fake-lanes"; sleep 1; ! grep -rqs "Verdi" "$1/Library/Application Support/Lanes/memory/"*/; HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor on >/dev/null' _ "$sandbox" "$installed/Contents/Resources/lanes" "$mem_tool"
+check "memory: hooks do nothing in the extractor's own session" sh -c '[ -z "$(printf "%s" "{\"prompt\":\"bianchi\"}" | LANES_MEMORY_EXTRACTOR=1 HOME="$1" "$2" hook prompt --lane Test)" ]' _ "$sandbox" "$mem_tool"
 check "memory: off removes it" lanes_mem off test
+check "memory: and its hooks" sh -c '! grep -q lanes-mcp "$1"' _ "$hooks_cfg"
+check "memory: and the snapshot" sh -c '! grep -q lanes-memory "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
+rm -f "$sandbox/fake-lanes" "$sandbox/fake-lanes.args"
+# Settings and notes that are links into a dotfiles folder stay links, with
+# their permissions; notes that aren't UTF-8 are left as they are.
+mem_dots="$sandbox/dots"
+mkdir -p "$mem_dots"
+rm -f "$hooks_cfg" "$hooks_cfg.lanes-backup" "$acct_dir/Test/claude-config/CLAUDE.md"
+print -r -- '{"model":"x"}' > "$mem_dots/settings.json"
+print -r -- '# Mine' > "$mem_dots/CLAUDE.md"
+chmod 600 "$mem_dots/settings.json" "$mem_dots/CLAUDE.md"
+ln -s "$mem_dots/settings.json" "$hooks_cfg"
+ln -s "$mem_dots/CLAUDE.md" "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_mem on test >/dev/null 2>&1
+check "memory: linked settings and notes stay links" sh -c '[ -L "$1" ] && [ -L "$2" ] && grep -q lanes-mcp "$3/settings.json" && grep -q lanes-memory:start "$3/CLAUDE.md"' _ "$hooks_cfg" "$acct_dir/Test/claude-config/CLAUDE.md" "$mem_dots"
+check "memory: and private files stay private" sh -c '[ "$(stat -f %Lp "$1/settings.json" "$1/CLAUDE.md" "$2" | sort -u)" = 600 ]' _ "$mem_dots" "$hooks_cfg.lanes-backup"
+lanes_mem off test >/dev/null 2>&1
+check "memory: off leaves linked files as they were" sh -c '[ "$(cat "$1/CLAUDE.md")" = "# Mine" ] && ! grep -q lanes-mcp "$1/settings.json" && grep -q "\"model\"" "$1/settings.json"' _ "$mem_dots"
+rm -f "$hooks_cfg" "$hooks_cfg.lanes-backup" "$acct_dir/Test/claude-config/CLAUDE.md"
+rm -rf "$mem_dots"
+printf '# caff\350\n' > "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_mem on test >/dev/null 2>&1
+check "memory: notes that aren't UTF-8 are left alone" sh -c '[ "$(cat "$1" | xxd -p)" = "$(printf "# caff\350\n" | xxd -p)" ]' _ "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_mem off test >/dev/null 2>&1
+rm -f "$hooks_cfg" "$hooks_cfg.lanes-backup" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: and leaves no entry" sh -c '! grep -q lanes-mcp "$1"' _ "$desktop_cfg"
 check "memory: a server named lanes of the user's own is left alone" sh -c 'printf "%s\n" "{\"mcpServers\":{\"lanes\":{\"command\":\"/x/mine\"}}}" > "$1" && HOME="$2" LANES_FROM_CHOOSER=1 zsh "$3" memory on test >/dev/null 2>&1; grep -q /x/mine "$1" && ! grep -q lanes-mcp "$1"' _ "$desktop_cfg" "$sandbox" "$installed/Contents/Resources/lanes"
 check "memory: invalid JSON is left alone and reported" sh -c 'printf "{nope" > "$1" && ! HOME="$2" LANES_FROM_CHOOSER=1 zsh "$3" memory on test >/dev/null 2>&1; [ "$(cat "$1")" = "{nope" ]' _ "$desktop_cfg" "$sandbox" "$installed/Contents/Resources/lanes"
-rm -rf "$acct_dir/Twin" "$acct_dir/Other" "$desktop_cfg" "$desktop_cfg.lanes-backup" "$acct_dir/Test/.lanes-memory" "$sandbox/Library/Application Support/Lanes/memory"
+rm -rf "$acct_dir/Twin" "$acct_dir/Other" "$desktop_cfg" "$desktop_cfg.lanes-backup" "$acct_dir/Test/.lanes-memory" "$sandbox/Library/Application Support/Lanes/memory" "$hooks_cfg.lanes-backup"
 # A ChatGPT profile, where ChatGPT is installed (its app is only read).
 if [[ -d /Applications/ChatGPT.app ]]; then
   lanes_sb() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" "$@" }
@@ -301,6 +352,7 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   printf 'model = "x"' > "$gpt_toml"
   check "chatgpt: memory on adds an [mcp_servers.lanes] table" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt && grep -qx "\[mcp_servers.lanes\]" "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
   check "chatgpt: recall needs no approval, the other tools do" sh -c '[ "$(grep -A1 -x "\[mcp_servers.lanes.tools.recall\]" "$1" | tail -1)" = "approval_mode = \"approve\"" ] && [ "$(grep -c approval_mode "$1")" = 1 ]' _ "$gpt_toml"
+  check "chatgpt: memory on adds Codex hooks" sh -c 'grep -q "lanes-mcp'"'"' hook prompt" "$1"' _ "$gpt_dir/codex-home/hooks.json"
   check "chatgpt: memory off takes it out again" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory off chatgpt:gpt && ! grep -q lanes "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
   # ChatGPT rewrites the file as it starts: its own settings end up around and
   # between Lanes' tables, and the last newline goes.

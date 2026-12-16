@@ -147,6 +147,7 @@ final class ProfileStore: ObservableObject {
     @Published var memory: [MemoryState] = []             // the shared memory, per profile
     @Published var isUpdatingMemory = false
     @Published var memoryForNewLanes = false              // lanes add turns it on
+    @Published var memoryExtractor = true                 // the Stop hook saves facts on its own
     var memoryRoot = UsageSnapshot.directory                // where memory/<color>/ lives; sample data elsewhere
     @Published var settingsRequest = 0                       // see openSettings(_:)
 
