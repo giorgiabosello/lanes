@@ -1249,6 +1249,17 @@ enum UnitTests {
             expect((try? teal.forget(a.id)) == nil)
         }
 
+        test("Memory: lanes memory --tsv, per lane") {
+            let rows = MemoryState.parse(tsv: "Work\tclaude\tadded\tblue\t/c.json\tWork\nWork\tchatgpt\tpending-on\tblue\t/c.toml\tWork (ChatGPT)\nAcme\tclaude\tpending-off\tred\t/a.json\tAcme\nOld\tclaude\tother\tred\t/o.json\n")
+            equal(rows.map(\.state), [.on, .pendingOn, .pendingOff])
+            equal(rows.map(\.state.isOn), [true, true, false])
+            equal(rows[1].id, "Work (ChatGPT)")
+            let s = ProfileStore(live: false)
+            s.memory = rows
+            equal(s.memoryOn.map(\.profile), ["Work", "Work"])
+            equal(s.memoryOff.map(\.profile), ["Acme"])
+        }
+
         test("Memory: a file a person edited still reads") {
             let m = Memory.parse(id: "20261216-100000-abcd", markdown: "Just a note, no frontmatter.\n")
             equal(m.text, "Just a note, no frontmatter.")

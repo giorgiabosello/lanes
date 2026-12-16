@@ -196,7 +196,8 @@ struct LanesWindow: View {
                         remove: p.isDefault ? nil : { removing = p },
                         memory: store.memoryState(of: p),
                         memoryCount: p.isDefault ? 0 : store.memories(of: p).count,
-                        showMemory: { memoryOf = p }
+                        showMemory: { memoryOf = p },
+                        setMemory: { store.confirmMemory(on: $0, only: p) }
                     )
                 }
                 LaneMarking()
@@ -382,6 +383,7 @@ struct LaneDetail: View {
     var memory: MemoryState? = nil
     var memoryCount = 0
     var showMemory: (() -> Void)? = nil
+    var setMemory: ((Bool) -> Void)? = nil
     @State private var range: HistoryRange = .week
 
     private var tint: Color { profile.color.swatch }
@@ -455,10 +457,21 @@ struct LaneDetail: View {
                     fact("Shared memory") {
                         HStack(spacing: 6) {
                             Text(memoryText(memory))
-                            if memoryCount > 0 || memory.state == .on {
+                            if memoryCount > 0 || memory.state.isOn {
                                 Button("Show", action: showMemory)
                                     .buttonStyle(.link)
                                     .foregroundStyle(tint)
+                            }
+                            Spacer(minLength: 4)
+                            // On for this lane only; Settings turns it on for all.
+                            if let setMemory, memory.state != .other, memory.state != .invalid {
+                                Toggle("Shared memory", isOn: Binding(
+                                    get: { memory.state.isOn },
+                                    set: { setMemory($0) }))
+                                    .toggleStyle(.switch)
+                                    .controlSize(.mini)
+                                    .labelsHidden()
+                                    .tint(tint)
                             }
                         }
                     }
@@ -485,7 +498,8 @@ struct LaneDetail: View {
     private func memoryText(_ m: MemoryState) -> String {
         switch m.state {
         case .on: return memoryCount == 1 ? "1 memory" : "\(memoryCount) memories"
-        case .pending: return "Changes at next launch"
+        case .pendingOn: return "On at next launch"
+        case .pendingOff: return "Off at next launch"
         case .off, .failed: return "Off"
         case .other: return "Off: another server is named lanes"
         case .invalid: return "Off: can't read the app's settings"

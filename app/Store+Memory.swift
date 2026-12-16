@@ -6,7 +6,12 @@
 import AppKit
 
 struct MemoryState: Identifiable, Equatable {
-    enum State: String { case on, off, pending, other, invalid, failed }
+    enum State: String {
+        case on, off, pendingOn = "pending-on", pendingOff = "pending-off", other, invalid, failed
+
+        // On, or coming on at the lane's next launch: what its switch shows.
+        var isOn: Bool { self == .on || self == .pendingOn }
+    }
     let profile: String     // as shown
     let provider: String
     let state: State
@@ -30,8 +35,8 @@ struct MemoryState: Identifiable, Equatable {
 }
 
 extension ProfileStore {
-    var memoryOn: [MemoryState] { memory.filter { $0.state == .on } }
-    var memoryOff: [MemoryState] { memory.filter { $0.state == .off } }
+    var memoryOn: [MemoryState] { memory.filter { $0.state.isOn } }
+    var memoryOff: [MemoryState] { memory.filter { $0.state == .off || $0.state == .pendingOff } }
 
     func memoryState(of p: Profile) -> MemoryState? {
         p.isDefault ? nil : memory.first { $0.folder == p.id }
@@ -42,7 +47,7 @@ extension ProfileStore {
         if memory.isEmpty { return "Create a lane first." }
         let on = memoryOn.count, all = memory.count
         var s = on == 0 ? "Off" : on == all ? "On for every lane" : "On for \(on) of \(all) lanes"
-        let waiting = memory.filter { $0.state == .pending }.map(\.profile)
+        let waiting = memory.filter { $0.state == .pendingOn || $0.state == .pendingOff }.map(\.profile)
         if !waiting.isEmpty { s += ". " + Self.joined(waiting) + " catch" + (waiting.count == 1 ? "es" : "") + " up at the next launch" }
         let own = memory.filter { $0.state == .other }.map(\.profile)
         if !own.isEmpty { s += ". " + Self.joined(own) + (own.count == 1 ? " has" : " have") + " its own server named lanes" }
@@ -75,9 +80,11 @@ extension ProfileStore {
         runMemory(["--tsv"])
     }
 
-    // Asks first, naming the lanes whose settings change.
-    func confirmMemory(on: Bool) {
-        let targets = on ? memoryOff : memory.filter { $0.state == .on || $0.state == .pending }
+    // Asks first, naming the lanes whose settings change: every lane that
+    // isn't there yet (Settings), or just one (its drawer).
+    func confirmMemory(on: Bool, only lane: Profile? = nil) {
+        var targets = on ? memoryOff : memoryOn
+        if let lane { targets = targets.filter { $0.folder == lane.id } }
         guard !targets.isEmpty else { return }
         let alert = NSAlert()
         let names = Self.joined(targets.map { "\($0.profile) (\(Providers.named($0.provider).name))" })

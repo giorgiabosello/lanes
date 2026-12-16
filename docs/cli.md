@@ -240,7 +240,8 @@ the same color can recall. A fact saved in Claude Work's chat can be found by
 ChatGPT Work, by `lanes claude work` and by `lanes codex chatgpt:work`, as long
 as both Work lanes wear the same color. Nothing crosses to another color.
 
-Turn it on with **Settings → General → Shared Memory**, or:
+Turn it on for every lane with **Settings → General → Shared Memory**, for
+one lane with the switch in its drawer, or:
 
 ```sh
 lanes memory on              # every profile

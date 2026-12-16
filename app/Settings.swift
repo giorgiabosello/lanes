@@ -102,10 +102,16 @@ struct SettingsView: View {
             LabeledContent {
                 if store.isUpdatingMemory {
                     ProgressView().controlSize(.small)
-                } else if !store.memoryOff.isEmpty {
-                    Button("Turn On") { store.confirmMemory(on: true) }
-                } else if store.memory.contains(where: { $0.state == .on || $0.state == .pending }) {
-                    Button("Turn Off") { store.confirmMemory(on: false) }
+                } else {
+                    let anyOn = !store.memoryOn.isEmpty
+                    HStack {
+                        if anyOn {
+                            Button(store.memoryOff.isEmpty ? "Turn Off" : "Turn Off for All") { store.confirmMemory(on: false) }
+                        }
+                        if !store.memoryOff.isEmpty {
+                            Button(anyOn ? "Turn On for All" : "Turn On") { store.confirmMemory(on: true) }
+                        }
+                    }
                 }
             } label: {
                 described("Memory shared by lanes of one color", store.memorySummary)
@@ -113,7 +119,7 @@ struct SettingsView: View {
         } header: {
             Text("Shared Memory")
         } footer: {
-            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex.")
+            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, open its drawer.")
         }
         Section {
             Toggle(isOn: $store.routeLinks) {

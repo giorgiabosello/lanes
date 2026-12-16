@@ -1825,8 +1825,8 @@ memory_sync() {
 }
 
 # One lane: prints its state for `lanes memory`. Beyond memory_config's:
-#   pending  .lanes-memory and the config disagree because the app is
-#            running; it catches up the next time the lane starts
+#   pending-on, pending-off  turned on or off while the app was running:
+#            its config catches up the next time the lane starts
 memory_profile() {
   local mode="$1" d="$2" tool="${3:-}" cfg running=""
   [[ -n "$(instance_pid "$d")" ]] && running=1
@@ -1836,7 +1836,7 @@ memory_profile() {
         cfg=$(memory_config status "$d")
         [[ "$cfg" == other || "$cfg" == invalid ]] && { print -- "$cfg"; return 0 }
         print -r -- "$(date +%Y-%m-%dT%H:%M:%S)" > "$d/$MEMORY_MARK"
-        [[ "$cfg" == on ]] && print -- on || print -- pending
+        [[ "$cfg" == on ]] && print -- on || print -- pending-on
         return 0
       fi
       cfg=$(memory_config on "$d" "$tool")
@@ -1846,16 +1846,16 @@ memory_profile() {
       rm -f "$d/$MEMORY_MARK"
       if [[ -n "$running" ]]; then
         cfg=$(memory_config status "$d")
-        [[ "$cfg" == on ]] && print -- pending || print -- "$cfg"
+        [[ "$cfg" == on ]] && print -- pending-off || print -- "$cfg"
         return 0
       fi
       memory_config off "$d" ;;
     *)
       cfg=$(memory_config status "$d")
       if [[ -f "$d/$MEMORY_MARK" ]]; then
-        [[ "$cfg" == off ]] && print -- pending || print -- "$cfg"
+        [[ "$cfg" == off ]] && print -- pending-on || print -- "$cfg"
       else
-        [[ "$cfg" == on ]] && print -- pending || print -- "$cfg"
+        [[ "$cfg" == on ]] && print -- pending-off || print -- "$cfg"
       fi ;;
   esac
 }
@@ -1906,7 +1906,8 @@ cmd_memory() {
       added)   ok "$name: shared memory added (the $(color_label "${f[4]}") lanes' memory)" ;;
       off)     info "$name: no shared memory${${mode:#status}:+ (nothing to remove)}" ;;
       removed) ok "$name: shared memory removed" ;;
-      pending) info "$name: running; the change applies the next time it starts" ;;
+      pending-on)  info "$name: running; shared memory comes on the next time it starts" ;;
+      pending-off) info "$name: running; shared memory goes off the next time it starts" ;;
       other)   info "$name: already has an MCP server named \"lanes\", left alone (${f[5]})" ;;
       invalid) warn "$name: ${f[5]} isn't valid JSON, left alone"; failed=1 ;;
       failed)  warn "$name: could not write ${f[5]}"; failed=1 ;;
