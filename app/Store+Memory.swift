@@ -78,7 +78,21 @@ extension ProfileStore {
 
     func checkMemory() {
         memoryForNewLanes = FileManager.default.fileExists(atPath: memoryRoot + "/.memory-new-lanes")
+        memoryExtractor = !FileManager.default.fileExists(atPath: memoryRoot + "/.memory-extractor-off")
         runMemory(["--tsv"])
+    }
+
+    // Whether the Stop hook asks the lane's own model for new facts after
+    // each message. It costs a little of that lane's usage, so it pauses
+    // near a limit on its own.
+    func setMemoryExtractor(_ on: Bool) {
+        guard live, let lanes = scriptPath else { return }
+        memoryExtractor = on
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = try? runTool("/bin/zsh", [lanes, "memory", "extractor", on ? "on" : "off"], env: ["LANES_FROM_CHOOSER": "1"])
+            let now = !FileManager.default.fileExists(atPath: self.memoryRoot + "/.memory-extractor-off")
+            DispatchQueue.main.async { self.memoryExtractor = now }
+        }
     }
 
     // Whether lanes created from now on start with the memory on. Nothing

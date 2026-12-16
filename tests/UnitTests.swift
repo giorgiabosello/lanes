@@ -1260,6 +1260,42 @@ enum UnitTests {
             equal(s.memoryOff.map(\.profile), ["Acme"])
         }
 
+        test("Memory hooks: context, extraction, near a limit") {
+            let m = Memory(id: "20261216-100000-abcd", created: "2026-12-16T10:00:00", from: "Claude · Work",
+                           tags: [], text: "Bianchi pays at 60 days.")
+            equal(MemoryHooks.context([]), nil)
+            expect(MemoryHooks.context([m])?.contains("- Bianchi pays at 60 days.  (from Claude · Work, 2026-12-16)") == true)
+            let ask = MemoryHooks.extractionPrompt(message: "Bianchi pays at 60 days", known: [m])
+            expect(ask.contains("- Bianchi pays at 60 days.") && ask.contains("<<<\nBianchi pays at 60 days\n>>>"))
+            expect(MemoryHooks.extractionPrompt(message: "x", known: []).contains("(none)"))
+            equal(MemoryHooks.facts(from: "Sure: [\"A fact.\", \" \", 3, \"Another.\"] done"), ["A fact.", "Another."])
+            equal(MemoryHooks.facts(from: "[]"), [])
+            equal(MemoryHooks.facts(from: "no json [here"), [])
+            equal(MemoryHooks.facts(from: "[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]").count, 5)
+            let now = iso("2026-12-16T10:00:00Z")
+            let usage = Data(#"{"profiles":[{"name":"Work","fiveHour":95,"fiveHourReset":"2026-12-16T11:00:00Z","sevenDay":20},{"name":"Old","fiveHour":99,"fiveHourReset":"2026-12-16T09:00:00Z"},{"name":"Work","provider":"chatgpt","fiveHour":10,"sevenDay":97}]}"#.utf8)
+            expect(MemoryHooks.nearLimit(usageJSON: usage, name: "Work", provider: "claude", now: now))
+            expect(!MemoryHooks.nearLimit(usageJSON: usage, name: "Old", provider: "claude", now: now), "a limit that has reset")
+            expect(MemoryHooks.nearLimit(usageJSON: usage, name: "Work", provider: "chatgpt", now: now))
+            expect(!MemoryHooks.nearLimit(usageJSON: usage, name: "Ghost", provider: "claude", now: now))
+            expect(!MemoryHooks.nearLimit(usageJSON: nil, name: "Work", provider: "claude", now: now))
+        }
+
+        test("Memory hooks: the snapshot section, and only it") {
+            let a = Memory(id: "20261216-100000-aaaa", created: "", from: "", tags: [], text: "Fact A.")
+            let b = Memory(id: "20261216-100100-bbbb", created: "", from: "", tags: [], text: "Fact\nB.")
+            let mine = "# My notes\n\nKeep this.\n"
+            let once = MemoryHooks.snapshot(mine, memories: [b, a])
+            expect(once.hasPrefix("# My notes\n\nKeep this.\n\n<!-- lanes-memory:start -->"), once)
+            expect(once.contains("- Fact B.\n- Fact A.\n<!-- lanes-memory:end -->\n"), once)
+            equal(MemoryHooks.snapshot(once, memories: [b, a]), once)
+            equal(MemoryHooks.snapshot(once, memories: []), "# My notes\n\nKeep this.\n")
+            equal(MemoryHooks.snapshot("", memories: []), "")
+            expect(MemoryHooks.snapshot("", memories: [a]).hasPrefix("<!-- lanes-memory:start -->"))
+            let many = (0..<40).map { Memory(id: "20261216-1000\(String(format: "%02d", $0))-aaaa", created: "", from: "", tags: [], text: "F\($0)") }
+            equal(MemoryHooks.snapshot("", memories: many).components(separatedBy: "\n- ").count - 1, MemoryHooks.snapshotLimit)
+        }
+
         test("Memory: a file a person edited still reads") {
             let m = Memory.parse(id: "20261216-100000-abcd", markdown: "Just a note, no frontmatter.\n")
             equal(m.text, "Just a note, no frontmatter.")

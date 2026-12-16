@@ -119,10 +119,14 @@ struct SettingsView: View {
             Toggle(isOn: Binding(get: { store.memoryForNewLanes }, set: { store.setMemoryForNewLanes($0) })) {
                 described("Turn it on for new lanes", "Every lane you create from now on starts with it.")
             }
+            Toggle(isOn: Binding(get: { store.memoryExtractor }, set: { store.setMemoryExtractor($0) })) {
+                described("Save facts on their own",
+                          "In Claude Code and Codex, after each message the lane's own model picks out what's worth keeping. It uses a little of that lane's usage, and pauses near a limit.")
+            }
         } header: {
             Text("Shared Memory")
         } footer: {
-            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, open its drawer.")
+            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, open its drawer. Codex asks once to trust Lanes' hooks.")
         }
         Section {
             Toggle(isOn: $store.routeLinks) {
