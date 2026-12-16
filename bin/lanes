@@ -1879,8 +1879,10 @@ memory_hooks() {
   mkdir -p "${file:h}" 2>/dev/null
   osascript -l JavaScript - "$mode" "$file" "${prompt_cmd:-}" "${stop_cmd:-}" <<'JS'
 ObjC.import('Foundation')
-function run([mode, file, promptCmd, stopCmd]) {
+function run([mode, link, promptCmd, stopCmd]) {
   const fm = $.NSFileManager.defaultManager
+  // A settings.json that's a link (dotfiles kept in a repo) stays one.
+  const file = $(link).stringByResolvingSymlinksInPath.js
   const read = p => fm.fileExistsAtPath(p) ? $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null).js : null
   const write = (p, s) => $(s).writeToFileAtomicallyEncodingError(p, true, $.NSUTF8StringEncoding, null)
   const text = read(file)
@@ -1908,7 +1910,8 @@ function run([mode, file, promptCmd, stopCmd]) {
     if (Array.isArray(next[ev]) && !next[ev].length) delete next[ev]
   }
   if (Object.keys(next).length) json.hooks = next; else delete json.hooks
-  if (text !== null && !fm.fileExistsAtPath(file + '.lanes-backup')) write(file + '.lanes-backup', text)
+  // A copy, not a new file: it keeps a private file's permissions.
+  if (text !== null && !fm.fileExistsAtPath(link + '.lanes-backup')) fm.copyItemAtPathToPathError(file, link + '.lanes-backup', null)
   return write(file, JSON.stringify(json, null, 2) + '\n') ? (mode === 'on' ? 'added' : 'removed') : 'failed'
 }
 JS

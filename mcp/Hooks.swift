@@ -163,6 +163,9 @@ enum Hooks {
         } else {
             output = runCapturing("/bin/zsh", [lanes, "claude", ref, "--", "-p", ask, "--model", "haiku",
                                                "--no-session-persistence", "--strict-mcp-config",
+                                               // No tools: the message is only read, and the lane's own
+                                               // permissions could let it run something.
+                                               "--tools=",
                                                #"--mcp-config={"mcpServers":{}}"#,
                                                #"--settings={"disableAllHooks":true}"#], cwd: cwd)
         }
@@ -201,10 +204,13 @@ enum Hooks {
     }
 
     // Writes only when the section changes; a file that would end up empty
-    // and didn't exist before isn't created.
+    // and didn't exist before isn't created. A file that's a link (dotfiles
+    // kept in a repo) stays one: its target is written. A file that's there
+    // but can't be read as UTF-8 is left alone, or its text would be lost.
     static func snapshot(server: Server, clear: Bool) {
-        let file = snapshotFile(server)
+        let file = URL(fileURLWithPath: snapshotFile(server)).resolvingSymlinksInPath().path
         let old = (try? String(contentsOfFile: file, encoding: .utf8))
+        if old == nil && FileManager.default.fileExists(atPath: file) { return }
         let new = MemoryHooks.snapshot(old ?? "", memories: clear ? [] : server.store.all())
         guard new != (old ?? "") else { return }
         if new.isEmpty && old == nil { return }
