@@ -989,8 +989,9 @@ enum UnitTests {
             let s = ProfileStore(live: false)
             s.health = [HealthCheck(id: "login", status: .warn, title: ""),
                         HealthCheck(id: "clone:Work", status: .warn, title: ""),
+                        HealthCheck(id: "account:Side,Work", status: .warn, title: ""),
                         HealthCheck(id: "claude", status: .ok, title: "")]
-            equal(s.healthIssues.count, 2)
+            equal(s.healthIssues.count, 3)
             expect(!s.healthNeedsAttention)
             s.health.append(HealthCheck(id: "watchdog", status: .warn, title: ""))
             expect(s.healthNeedsAttention)

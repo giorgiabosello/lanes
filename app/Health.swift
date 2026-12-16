@@ -50,10 +50,11 @@ struct HealthCheck: Identifiable, Equatable {
 extension ProfileStore {
     var healthIssues: [HealthCheck] { health.filter { $0.status != .ok } }
 
-    // The issues worth a dot on the gear: not a choice (login off) nor
-    // something that fixes itself (a clone a version behind).
+    // The issues worth a dot on the gear: not a choice (login off, two
+    // profiles on one account) nor something that fixes itself (a clone a
+    // version behind).
     var healthNeedsAttention: Bool {
-        healthIssues.contains { $0.id != "login" && !$0.id.hasPrefix("clone:") }
+        healthIssues.contains { $0.id != "login" && !$0.id.hasPrefix("clone:") && !$0.id.hasPrefix("account:") }
     }
 
     func checkHealth() {
