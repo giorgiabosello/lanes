@@ -47,7 +47,7 @@ check "claude: --best picks the roomiest" cli_says "$work_cfg " claude --best
 # from this checkout), except before a subcommand. One word, with "=": the
 # option takes several values, and would swallow a prompt after it.
 print on > "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
-check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config={\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} -p hi"' _ "$cli_home"
+check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config={\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} --allowedTools=mcp__lanes__recall -p hi"' _ "$cli_home"
 check "claude: but not before a subcommand" cli_says "$work_cfg mcp list" claude work -- mcp list
 rm "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
 check "claude: unknown profile fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude ghost' _ "$cli_home"
@@ -294,7 +294,20 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   mkdir -p "${gpt_toml:h}"
   printf 'model = "x"' > "$gpt_toml"
   check "chatgpt: memory on adds an [mcp_servers.lanes] table" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt && grep -qx "\[mcp_servers.lanes\]" "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
+  check "chatgpt: recall needs no approval, the other tools do" sh -c '[ "$(grep -A1 -x "\[mcp_servers.lanes.tools.recall\]" "$1" | tail -1)" = "approval_mode = \"approve\"" ] && [ "$(grep -c approval_mode "$1")" = 1 ]' _ "$gpt_toml"
   check "chatgpt: memory off takes it out again" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory off chatgpt:gpt && ! grep -q lanes "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
+  # ChatGPT rewrites the file as it starts: its own settings end up around and
+  # between Lanes' tables, and the last newline goes.
+  printf '%s\n' '# top' 'notify = ["x"]' '' '[mcp_servers.lanes]' '# Lanes' 'command = "/L/bin/lanes-mcp"' 'args = ["--lane", "Gpt"]' '' \
+    '[mcp_servers.lanes.tools.recall]' 'approval_mode = "approve"' '' '# mine' '[mcp_servers.lanes_other]' 'command = "y"' '' \
+    '[plugins."a@b"]' > "$gpt_toml"
+  printf 'enabled = true' >> "$gpt_toml"
+  chmod 600 "$gpt_toml"
+  printf '%s\n' '# top' 'notify = ["x"]' '' '' '# mine' '[mcp_servers.lanes_other]' 'command = "y"' '' '[plugins."a@b"]' 'enabled = true' > "$sandbox/want.toml"
+  check "chatgpt: memory off keeps the settings ChatGPT wrote around it" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory off chatgpt:gpt && cmp "$3" "$1/want.toml"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
+  check "chatgpt: and the file's permissions" sh -c '[ "$(stat -f %Lp "$1")" = 600 ]' _ "$gpt_toml"
+  printf '[mcp_servers.lanes]\ncommand = "/x/mine"\n' > "$gpt_toml"
+  check "chatgpt: a server named lanes of the user's own is left alone" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt; HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory off chatgpt:gpt; [ "$(cat "$3")" = "$(printf "[mcp_servers.lanes]\ncommand = \"/x/mine\"")" ]' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
   check "chatgpt: doctor finds its launcher" doctor_says ok "launcher:Gpt"
   check "chatgpt: statusline leaves it out" sh -c '! HOME="$1" zsh "$2" statusline --tsv | grep -q "^Gpt"' _ "$sandbox" "$installed/Contents/Resources/lanes"
   # "Test" on ChatGPT next to the Claude "Test": its own folder, launcher

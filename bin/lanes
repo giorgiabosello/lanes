@@ -1474,10 +1474,12 @@ cmd_claude() {
   # writing it into claude-config would show it twice in the Code tab. Not
   # before a subcommand, which takes its own options. With "=": the option
   # takes several values, and would read a prompt after it as another one.
+  # recall is allowed up front: `-p` runs can't ask, and it only reads this
+  # color's notes. remember and forget still ask.
   local tool
   if [[ -f "$data_dir/$MEMORY_MARK" ]] && tool=$(ensure_mcp_tool) &&
      ! (( ${${(s: :)CLAUDE_SUBCOMMANDS}[(Ie)${1:-}]} )); then
-    set -- "--mcp-config=$(memory_mcp_json "$tool" "${data_dir:t}")" "$@"
+    set -- "--mcp-config=$(memory_mcp_json "$tool" "${data_dir:t}")" --allowedTools=mcp__lanes__recall "$@"
   fi
   exec env "$(provider_value claude config_env)=$cfg" "$cli" "$@"
 }
@@ -1658,8 +1660,6 @@ MEMORY_DIR="$DATA_DIR/memory"
 MEMORY_MARK=".lanes-memory"
 # Present: every lane created from now on starts with the memory on.
 MEMORY_NEW_LANES="$DATA_DIR/.memory-new-lanes"
-TOML_BEGIN="# >>> Lanes shared memory (lanes memory off removes it)"
-TOML_END="# <<< Lanes shared memory"
 
 # Compiles lanes-mcp to $1 from a repo checkout. Needs swiftc.
 build_mcp() {
@@ -1764,46 +1764,73 @@ function run([mode, file, tool, lane]) {
 JS
 }
 
-# Codex's config.toml: an [mcp_servers.lanes] table between two marker
-# comments, so it can be taken out again without parsing TOML.
+# Codex's config.toml: the [mcp_servers.lanes] table and its subtables. They
+# are found by name, not between marker comments: ChatGPT rewrites this file
+# as it starts and moves its own settings around any comment, so a marked
+# block can end up holding the whole file.
 memory_config_toml() {
   local mode="$1" file="$2" tool="$3" lane="$4" state=off
-  if [[ -f "$file" ]] && grep -qF -- "$TOML_BEGIN" "$file"; then
-    state=on
-  elif [[ -f "$file" ]] && grep -qE '^[[:space:]]*\[[[:space:]]*mcp_servers[[:space:]]*\.[[:space:]]*"?lanes"?[[:space:]]*\]' "$file"; then
-    state=other
-  fi
+  [[ -f "$file" ]] && state=$(memory_toml status "$file")
   if [[ "$mode" == status || ( "$mode" == on && "$state" != off ) || ( "$mode" == off && "$state" != on ) ]]; then
     print -- "$state"
     return 0
   fi
-  [[ -f "$file" && ! -e "$file.lanes-backup" ]] && cp "$file" "$file.lanes-backup"
   # A lane that was never opened has no codex-home yet.
   mkdir -p "${file:h}" 2>/dev/null || { print -- failed; return 0 }
+  [[ -f "$file" && ! -e "$file.lanes-backup" ]] && cp -p "$file" "$file.lanes-backup"
   local tmp="$file.lanes-new-$$"
+  # Starts as a copy, to keep the file's permissions: it can hold secrets.
+  [[ ! -f "$file" ]] || cp -p "$file" "$tmp" 2>/dev/null || { rm -f "$tmp"; print -- failed; return 0 }
   {
     if [[ -f "$file" ]]; then
       if [[ "$mode" == off ]]; then
-        TOML_BEGIN="$TOML_BEGIN" TOML_END="$TOML_END" awk '
-          $0 == ENVIRON["TOML_BEGIN"] { skip = 1; next }
-          skip && $0 == ENVIRON["TOML_END"] { skip = 0; next }
-          !skip' "$file"
+        memory_toml off "$file"
       else
         cat "$file"
-        # A file that doesn't end in a newline would glue the marker to its
+        # A file that doesn't end in a newline would glue the table to its
         # last line.
         [[ -s "$file" && "$(tail -c 1 "$file")" != "" ]] && print
       fi
     fi
     if [[ "$mode" == on ]]; then
-      print -r -- "$TOML_BEGIN"
       print -r -- "[mcp_servers.lanes]"
+      print -r -- "# Lanes' shared memory (lanes memory off removes it)"
       print -r -- "command = $(toml_string "$tool")"
       print -r -- "args = [\"--lane\", $(toml_string "$lane")]"
-      print -r -- "$TOML_END"
+      # `codex exec` can't ask, and refuses a call that needs approval.
+      # recall only reads; remember and forget still ask.
+      print -r -- "[mcp_servers.lanes.tools.recall]"
+      print -r -- 'approval_mode = "approve"'
     fi
   } > "$tmp" 2>/dev/null && mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; print -- failed; return 0 }
   [[ "$mode" == on ]] && print -- added || print -- removed
+}
+
+# $1 status: prints on, off or other (see memory_config) for the config.toml
+# $2. $1 off: prints the file without Lanes' tables. Comments and blank lines
+# right before the next table are that table's, and stay.
+memory_toml() {
+  awk -v mode="$1" '
+    /^[[:space:]]*\[.*\][[:space:]]*(#.*)?$/ {
+      name = $0
+      gsub(/[[:space:]"\047]/, "", name)
+      sub(/^\[+/, "", name); sub(/\].*$/, "", name)
+      main = (name == "mcp_servers.lanes")
+      ours = main || index(name, "mcp_servers.lanes.") == 1
+      if (main) found = 1
+      if (mode == "off" && !ours) printf "%s", held
+      held = ""
+      if (mode == "off" && !ours) print
+      next
+    }
+    main && /^[[:space:]]*command[[:space:]]*=.*\/lanes-mcp["\047][[:space:]]*(#.*)?$/ { lanes = 1 }
+    mode == "off" && !ours { print; next }
+    /^[[:space:]]*(#.*)?$/ { held = held $0 "\n"; next }
+    { held = "" }
+    END {
+      if (mode == "off") printf "%s", held
+      else print (!found ? "off" : lanes ? "on" : "other")
+    }' "$2"
 }
 
 # A TOML basic string.

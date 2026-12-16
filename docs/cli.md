@@ -263,6 +263,14 @@ adds it to one file per lane, keeping a copy of the file beside it as
 - **ChatGPT:** `codex-home/config.toml`, read by Work and by `lanes codex`.
   ChatGPT's chat has no local MCP servers; it hands off to Work.
 
+In the terminal, `recall` runs without asking, so it also works in
+`lanes claude work -- -p "…"` and `lanes codex work -- exec "…"`, where
+nobody can approve it. `remember` and `forget` still ask there.
+
+Claude's chat has a memory of its own and prefers it: a plain "remember
+that…" is saved there, where the other apps can't see it. Name Lanes to save
+to the shared one: "Save to my Lanes shared memory: …".
+
 The apps read these files only when they start, so a lane that's open picks
 the change up the next time it launches, and Lanes doesn't touch its file
 until then. A server of your own that's already named `lanes` is left
