@@ -1,6 +1,7 @@
 // lanes-mcp's hook modes, for Claude Code and Codex, which use the same hook
 // format and run them on every session of the lane, in the terminal and in
-// Claude's Code tab. ChatGPT's Work doesn't run them (seen 2026-12-16): its
+// the apps: Claude's Code tab, and ChatGPT's Work when the chat runs on this
+// Mac. A Work chat in the cloud doesn't run them (both seen 2026-12-16): its
 // model uses the server's tools instead:
 //
 //   lanes-mcp hook prompt --lane <folder> --lanes <path to lanes>

@@ -1855,7 +1855,7 @@ memory_mcp_json() {
 
 # The hooks: Claude Code's settings.json in claude-config (the terminal and
 # the app's Code tab), Codex's hooks.json in codex-home (the
-# terminal; ChatGPT's Work doesn't run them). Unlike the server's entry, a running app doesn't own these
+# terminal and Work's local chats; its cloud chats don't run them). Unlike the server's entry, a running app doesn't own these
 # files, so they change at once. Only entries that run lanes-mcp are ever
 # added or removed. Prints on, off, added, removed, invalid or failed.
 memory_hooks_file() {
@@ -2096,7 +2096,7 @@ cmd_memory() {
     for line in "${rows[@]}"; do
       f=("${(@ps:\t:)line}")
       [[ "${f[2]}" == chatgpt && "${f[3]}" == (on|added|pending-on) ]] || continue
-      info "ChatGPT ${f[1]}: Codex asks once to trust Lanes' hooks. Run lanes codex chatgpt:$(slugify "${f[1]}") and choose Trust all and continue. ChatGPT's Work doesn't run them; its model uses the memory itself."
+      info "ChatGPT ${f[1]}: Codex asks once to trust Lanes' hooks. Run lanes codex chatgpt:$(slugify "${f[1]}") and choose Trust all and continue, or review them in ChatGPT's Settings → Hooks. Work's cloud chats don't run them; there the model uses the memory itself."
     done
   fi
   return $failed

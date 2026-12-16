@@ -277,9 +277,9 @@ the change up the next time it launches, and Lanes doesn't touch its file
 until then. A server of your own that's already named `lanes` is left
 alone.
 
-In Claude Code (in the terminal and in Claude's Code tab) and in Codex in
-the terminal, Lanes also adds two hooks, so the memory works without the
-model deciding to use it:
+In Claude Code (the terminal and Claude's Code tab) and Codex (the terminal
+and ChatGPT's Work, in chats that run on this Mac), Lanes also adds two
+hooks, so the memory works without the model deciding to use it:
 
 - **Before each message**, Lanes searches the memory with your message and
   adds what matches to the model's context.
@@ -293,15 +293,17 @@ model deciding to use it:
   **Settings → Memory → Save facts on their own**, or
   `lanes memory extractor off`.
 
-ChatGPT's Work and Claude's chat don't run the hooks. There the model looks
-and saves with the server's tools when it decides to, or when you ask.
+Claude's chat, and ChatGPT's Work in chats that run in the cloud, don't run
+the hooks. There the model looks and saves with the server's tools when it
+decides to, or when you ask, and ChatGPT may ask you to allow it. A Work chat
+in a ChatGPT project runs in the cloud; one in a folder of this Mac is local.
 
 The hooks live in `claude-config/settings.json` and `codex-home/hooks.json`.
 Lanes also keeps the color's newest memories in a marked section of the
 lane's `CLAUDE.md` or `AGENTS.md`, which every session reads when it
 starts. Codex runs a hook only once you trust it, and Lanes never does
 that for you: run `lanes codex <name>` once and choose **Trust all and
-continue**.
+continue**, or review them in ChatGPT's **Settings → Hooks**.
 
 The memories are markdown files, one per fact, in
 `~/Library/Application Support/Lanes/memory/<color>/`. Read, edit or delete

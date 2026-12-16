@@ -148,7 +148,7 @@ struct SettingsView: View {
             }
             Toggle(isOn: Binding(get: { store.memoryExtractor }, set: { store.setMemoryExtractor($0) })) {
                 described("Save facts on their own",
-                          "In Claude Code and Codex, not in the apps' chats or ChatGPT's Work: after each message the lane's own model picks out what's worth keeping. It uses a little of that lane's usage, and pauses near a limit.")
+                          "In Claude Code and Codex, and in ChatGPT's Work when it runs on this Mac: after each message the lane's own model picks out what's worth keeping. It uses a little of that lane's usage, and pauses near a limit.")
             }
         } footer: {
             note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, use the switch in its drawer. Codex asks once to trust Lanes' hooks.")
