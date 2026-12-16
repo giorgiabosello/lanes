@@ -1,0 +1,18 @@
+{
+  "manifest_version": "0.3",
+  "name": "lanes-probe-ext",
+  "display_name": "Lanes probe (extension)",
+  "version": "0.0.1",
+  "description": "Spike E0: Lanes connectivity probe, installed as a Desktop extension.",
+  "author": { "name": "Lanes spike" },
+  "server": {
+    "type": "python",
+    "entry_point": "server/probe-mcp.py",
+    "mcp_config": {
+      "command": "/usr/bin/python3",
+      "args": ["-I", "${__dirname}/server/probe-mcp.py"],
+      "env": { "LANES_PROBE_LANE": "Spike/mcpb" }
+    }
+  },
+  "tools": [ { "name": "lanes_probe", "description": "Lanes connectivity probe. Returns a marker." } ]
+}
