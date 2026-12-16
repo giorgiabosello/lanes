@@ -12,12 +12,13 @@ struct SettingsView: View {
     var initialTab: Tab? = nil
 
     enum Tab: String, CaseIterable, Identifiable {
-        case general, alerts, shortcuts, updates, status
+        case general, alerts, memory, shortcuts, updates, status
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: "General"
             case .alerts: "Alerts"
+            case .memory: "Memory"
             case .shortcuts: "Shortcuts"
             case .updates: "Updates"
             case .status: "Status"
@@ -27,6 +28,7 @@ struct SettingsView: View {
             switch self {
             case .general: "gearshape"
             case .alerts: "bell.badge"
+            case .memory: "brain"
             case .shortcuts: "command"
             case .updates: "arrow.down.circle"
             case .status: "stethoscope"
@@ -62,6 +64,7 @@ struct SettingsView: View {
         switch tab {
         case .general: general
         case .alerts: alerts
+        case .memory: memory
         case .shortcuts: shortcuts
         case .updates: updates
         case .status: status
@@ -99,6 +102,30 @@ struct SettingsView: View {
             note("In the Terminal, lanes claude <name> runs Claude Code on a profile's account.")
         }
         Section {
+            Toggle(isOn: $store.routeLinks) {
+                described(Providers.chatgpt.isInstalled ? "Send claude:// and codex:// links to the right profile"
+                                                        : "Send claude:// links to the right profile",
+                          "Sign-in, app-connection and “open in app” links go to the profile they belong to. Off, macOS hands them to whichever copy of the app is running.")
+            }
+        } footer: {
+            HStack(alignment: .top) {
+                note(store.involvesChatGPT
+                     ? "No telemetry. Usage is read from \(Providers.claude.usageService) with each Claude profile's own session and from \(Providers.chatgpt.usageService) with each ChatGPT profile's own sign-in, and stays on this Mac."
+                     : "No telemetry. Usage is read from \(Providers.claude.usageService) with each profile's own session, and stays on this Mac.")
+                Button("Show Welcome") {
+                    store.showWelcome = true
+                    openWindow(id: "main")
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                .foregroundStyle(Brand.coral)
+                .fixedSize()
+            }
+        }
+    }
+
+    @ViewBuilder private var memory: some View {
+        Section {
             LabeledContent {
                 if store.isUpdatingMemory {
                     ProgressView().controlSize(.small)
@@ -123,31 +150,8 @@ struct SettingsView: View {
                 described("Save facts on their own",
                           "In Claude Code and Codex, after each message the lane's own model picks out what's worth keeping. It uses a little of that lane's usage, and pauses near a limit.")
             }
-        } header: {
-            Text("Shared Memory")
         } footer: {
-            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, open its drawer. Codex asks once to trust Lanes' hooks.")
-        }
-        Section {
-            Toggle(isOn: $store.routeLinks) {
-                described(Providers.chatgpt.isInstalled ? "Send claude:// and codex:// links to the right profile"
-                                                        : "Send claude:// links to the right profile",
-                          "Sign-in, app-connection and “open in app” links go to the profile they belong to. Off, macOS hands them to whichever copy of the app is running.")
-            }
-        } footer: {
-            HStack(alignment: .top) {
-                note(store.involvesChatGPT
-                     ? "No telemetry. Usage is read from \(Providers.claude.usageService) with each Claude profile's own session and from \(Providers.chatgpt.usageService) with each ChatGPT profile's own sign-in, and stays on this Mac."
-                     : "No telemetry. Usage is read from \(Providers.claude.usageService) with each profile's own session, and stays on this Mac.")
-                Button("Show Welcome") {
-                    store.showWelcome = true
-                    openWindow(id: "main")
-                }
-                .buttonStyle(.link)
-                .font(.caption)
-                .foregroundStyle(Brand.coral)
-                .fixedSize()
-            }
+            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex. To turn it on for one lane, use the switch in its drawer. Codex asks once to trust Lanes' hooks.")
         }
     }
 

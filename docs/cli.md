@@ -240,7 +240,7 @@ the same color can recall. A fact saved in Claude Work's chat can be found by
 ChatGPT Work, by `lanes claude work` and by `lanes codex chatgpt:work`, as long
 as both Work lanes wear the same color. Nothing crosses to another color.
 
-Turn it on for every lane with **Settings → General → Shared Memory**, for
+Turn it on for every lane with **Settings → Memory**, for
 one lane with the switch in its drawer, or:
 
 ```sh
@@ -288,7 +288,7 @@ the model deciding to use it:
   tagged `auto`. A Claude lane asks Claude (Haiku) and a ChatGPT lane asks
   Codex: a conversation never goes to the other company. It uses a little
   of that lane's usage, and pauses when the lane has used 90% of a limit.
-  Turn it off with **Settings → General → Save facts on their own**, or
+  Turn it off with **Settings → Memory → Save facts on their own**, or
   `lanes memory extractor off`.
 
 The hooks live in `claude-config/settings.json` and `codex-home/hooks.json`.

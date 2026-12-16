@@ -12,7 +12,7 @@ entry before running scripts/release.sh, which refuses a version without one.
 
 What's New can offer a "Try it" card: under the date, a comment line that
 starts with "<!-- try:" and lists actions separated by "|": copy <command>,
-statusline, test-alert, settings <general|alerts|shortcuts|updates|status>.
+statusline, test-alert, settings <general|alerts|memory|shortcuts|updates|status>.
 Only the app reads it; GitHub and the website drop comments.
 -->
 
