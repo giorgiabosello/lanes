@@ -292,6 +292,12 @@ for i in {1..50}; do [[ -n "$(saved_by_extractor)" ]] && break; sleep 0.1; done
 check "memory: the extractor saves what the model picked out" sh -c 'grep -q "tags: auto" "$1"' _ "$(saved_by_extractor)"
 check "memory: the extractor's model gets no tools" grep -qx -- "--tools=" "$sandbox/fake-lanes.args"
 check "memory: the snapshot lists it in CLAUDE.md" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_sb_color() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" color test "$1" >/dev/null 2>&1 }
+mem_color=$(cat "$acct_dir/Test/.lanes-color" 2>/dev/null || echo orange)
+lanes_sb_color pink
+check "memory: another color's memories leave CLAUDE.md with the color" sh -c '[ "$(cat "$1")" = pink ] && ! grep -q "Rossi" "$2"' _ "$acct_dir/Test/.lanes-color" "$acct_dir/Test/claude-config/CLAUDE.md"
+lanes_sb_color "$mem_color"
+check "memory: and come back with it" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: no extraction with the extractor off" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor off >/dev/null && printf "%s" "{\"prompt\":\"Verdi pays cash\",\"session_id\":\"t3\"}" | HOME="$1" "$3" hook prompt --lane Test >/dev/null && printf "%s" "{\"session_id\":\"t3\"}" | HOME="$1" "$3" hook stop --lane Test --lanes "$1/fake-lanes"; sleep 1; ! grep -rqs "Verdi" "$1/Library/Application Support/Lanes/memory/"*/; HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor on >/dev/null' _ "$sandbox" "$installed/Contents/Resources/lanes" "$mem_tool"
 check "memory: hooks do nothing in the extractor's own session" sh -c '[ -z "$(printf "%s" "{\"prompt\":\"bianchi\"}" | LANES_MEMORY_EXTRACTOR=1 HOME="$1" "$2" hook prompt --lane Test)" ]' _ "$sandbox" "$mem_tool"
 check "memory: off removes it" lanes_mem off test

@@ -1477,6 +1477,7 @@ cmd_claude() {
   # recall is allowed up front: `-p` runs can't ask, and it only reads this
   # color's notes. remember and forget still ask.
   local tool
+  memory_snapshot "$data_dir"
   # Never for the memory's own extractor, which runs without MCP servers.
   if [[ -f "$data_dir/$MEMORY_MARK" && -z "${LANES_MEMORY_EXTRACTOR:-}" ]] && tool=$(ensure_mcp_tool) &&
      ! (( ${${(s: :)CLAUDE_SUBCOMMANDS}[(Ie)${1:-}]} )); then
@@ -1533,6 +1534,7 @@ cmd_codex() {
   home="$data_dir/$(provider_value chatgpt config_dir)"
   mkdir -p "$home"
   print -u2 -- "ℹ Codex on $display"
+  memory_snapshot "$data_dir"
   exec env "$(provider_value chatgpt config_env)=$home" "$cli" "$@"
 }
 
@@ -1915,6 +1917,16 @@ function run([mode, link, promptCmd, stopCmd]) {
   return write(file, JSON.stringify(json, null, 2) + '\n') ? (mode === 'on' ? 'added' : 'removed') : 'failed'
 }
 JS
+}
+
+# The snapshot as the memory is now, for a session about to start: another
+# lane may have added a memory, or the user deleted one. Not for the
+# extractor, which runs inside a session that has just done it.
+memory_snapshot() {
+  local tool
+  [[ -f "$1/$MEMORY_MARK" && -z "${LANES_MEMORY_EXTRACTOR:-}" ]] || return 0
+  tool=$(ensure_mcp_tool) || return 0
+  "$tool" snapshot --lane "${1:t}" </dev/null >/dev/null 2>&1 || true
 }
 
 # The hooks and the snapshot follow .lanes-memory. Quiet: a launch or a
@@ -2635,6 +2647,8 @@ cmd_color() {
   claude_app=$(find_provider_app "$provider")
 
   print -- "$color" > "$data_dir/.lanes-color"
+  # The snapshot holds the old color's memories, and nothing crosses colors.
+  memory_snapshot "$data_dir"
   ok "Color for '$display' set to $color."
 
   if [[ -f "$app_path/Contents/Resources/applet.icns" ]]; then

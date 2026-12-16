@@ -197,7 +197,8 @@ enum MemoryHooks {
             Below is one message a user sent to an AI assistant. List the facts in it that should still be \
             true next week: facts about a client, company, person or project; decisions ("we decided"); \
             standing preferences ("from now on", "always", "never"). Not questions, not one-off requests, \
-            not things already in the known list. Write each as one self-contained sentence, in the \
+            not things already in the known list. Never passwords, API keys, tokens, codes, card or account \
+            numbers, or any other secret: leave out a fact that contains one. Write each as one self-contained sentence, in the \
             message's language, naming who or what it is about.
 
             Known memories:

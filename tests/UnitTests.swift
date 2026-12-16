@@ -1268,6 +1268,7 @@ enum UnitTests {
             let ask = MemoryHooks.extractionPrompt(message: "Bianchi pays at 60 days", known: [m])
             expect(ask.contains("- Bianchi pays at 60 days.") && ask.contains("<<<\nBianchi pays at 60 days\n>>>"))
             expect(MemoryHooks.extractionPrompt(message: "x", known: []).contains("(none)"))
+            expect(ask.contains("Never passwords"))
             equal(MemoryHooks.facts(from: "Sure: [\"A fact.\", \" \", 3, \"Another.\"] done"), ["A fact.", "Another."])
             equal(MemoryHooks.facts(from: "[]"), [])
             equal(MemoryHooks.facts(from: "no json [here"), [])
