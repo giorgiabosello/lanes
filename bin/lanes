@@ -3095,6 +3095,13 @@ cmd_rename() {
   rebuild_chooser_unless_nested
 }
 
+# ChatGPT keeps read-only folders in its profile (artifact-sessions), and rm
+# can't empty those. Only folders are changed, and links aren't followed.
+delete_data_dir() {
+  find "$1" -type d ! -perm -u+w -exec chmod u+rwx {} + 2>/dev/null || true
+  rm -rf "$1" || err "Couldn't delete all of $1. Quit the profile's app, then delete the folder in the Finder."
+}
+
 cmd_remove() {
   local -a ARGS; take_provider_flag "$@"
   local raw="${ARGS[1]:-}" mode="${ARGS[2]:-}"
@@ -3117,7 +3124,7 @@ cmd_remove() {
   if [[ -d "$data_dir" ]]; then
     case "$mode" in
       --delete-data)
-        rm -rf "$data_dir"
+        delete_data_dir "$data_dir"
         ok "Deleted $data_dir"
         ;;
       --keep-data)
@@ -3127,7 +3134,7 @@ cmd_remove() {
         print -n -- "Also delete data folder $data_dir (chats, login — permanent)? [y/N] "
         read -r answer
         if [[ "$answer" == [yY]* ]]; then
-          rm -rf "$data_dir"
+          delete_data_dir "$data_dir"
           ok "Deleted $data_dir"
         else
           info "Data folder kept. Re-create the launcher later with: $(add_hint "$data_dir")"

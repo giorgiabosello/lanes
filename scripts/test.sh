@@ -131,7 +131,13 @@ check "rename: back into the shared name" lanes_two rename office work
 check "rename: shared again" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
 check "rename: onto its folder's name drops .lanes-name" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename gpt solo >/dev/null 2>&1 && grep -qx Solo "$2/Gpt/.lanes-name" && HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename solo gpt >/dev/null 2>&1 && [ ! -e "$2/Gpt/.lanes-name" ]' _ "$cli_home" "$profiles_dir"
 check "remove: doesn't guess" sh -c '! HOME="$1" zsh bin/lanes remove work --delete-data 2>/dev/null && [ -d "$2/Work" ] && [ -d "$3" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
+# ChatGPT keeps read-only folders in its profile; a link out of it is only unlinked.
+mkdir -p "$gw_dir/ro/sub" "$cli_home/outside" && touch "$gw_dir/ro/sub/f" "$cli_home/outside/f"
+ln -s "$cli_home/outside" "$gw_dir/ro/link"
+chmod 555 "$gw_dir/ro/sub" "$gw_dir/ro" "$cli_home/outside"
 check "remove: one Work leaves the other" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes remove chatgpt:work --delete-data >/dev/null 2>&1 && [ ! -e "$3" ] && [ -d "$2/Work/claude-config" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
+check "remove: what a link points to is untouched" sh -c '[ -f "$1/f" ] && [ "$(stat -f %Lp "$1")" = 555 ]' _ "$cli_home/outside"
+chmod 755 "$cli_home/outside"
 check "remove: the other resolves alone again" cli_says "$work_cfg -p hi" claude work -- -p hi
 cp "$cli_home/usage.tsv.saved" "$cli_home/Library/Application Support/Lanes/usage.tsv"
 rm -f "$cli_home/bin/codex" "$cli_home/usage.tsv.saved"

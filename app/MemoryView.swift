@@ -25,7 +25,8 @@ struct MemorySheet: View {
             .padding(16)
             Divider()
             if memories.isEmpty {
-                Text("Nothing saved yet. Ask an app of a \(profile.color.label) lane to remember something.")
+                // Naming Lanes: Claude's chat saves a plain "remember…" to its own memory.
+                Text("Nothing saved yet. Ask one of these lanes’ apps: “Save to my Lanes shared memory: …”")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
