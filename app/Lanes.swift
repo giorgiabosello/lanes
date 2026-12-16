@@ -144,6 +144,9 @@ final class ProfileStore: ObservableObject {
     @Published var updatedTo: String?
     @Published var statusLine: [StatusLineState] = []     // Claude Code's, per profile
     @Published var isUpdatingStatusLine = false
+    @Published var memory: [MemoryState] = []             // the shared memory, per profile
+    @Published var isUpdatingMemory = false
+    var memoryRoot = UsageSnapshot.directory                // where memory/<color>/ lives; sample data elsewhere
     @Published var settingsRequest = 0                       // see openSettings(_:)
 
     // Lanes' own updates (not Claude's): the newer release on GitHub, if any.

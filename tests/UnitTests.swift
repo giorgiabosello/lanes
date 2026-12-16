@@ -1220,6 +1220,44 @@ enum UnitTests {
             expect(script.contains("base=\"$1 ($(provider_name \"$2\"))\""), "a second app's folder is \"Work (ChatGPT)\"")
         }
 
+        test("Memory: remember, recall, forget, in one color's folder") {
+            let root = NSTemporaryDirectory() + "lanes-memory-\(getpid())"
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            let teal = MemoryStore(lanesDir: root, color: "teal")
+            let t0 = iso("2026-12-16T10:00:00Z")
+            let a = try teal.remember("  Bianchi pays invoices at 60 days.  ", tags: ["bianchi", "bad,tag", ""], from: "Claude · Work", now: t0)
+            let b = try teal.remember("Estimates go in person-days.", from: "ChatGPT · Work", now: t0.addingTimeInterval(60))
+            expect(Memory.isValidID(a.id), a.id)
+            equal(a.text, "Bianchi pays invoices at 60 days.")
+            equal(a.tags, ["bianchi"])
+            equal(teal.all().map(\.id), [b.id, a.id])
+            equal(teal.all().last, a)
+            // Words, a five-letter prefix (invoice/invoices), stop words ignored.
+            equal(teal.recall("What are the payment terms for Bianchi?").map(\.id), [a.id])
+            equal(teal.recall("invoice").map(\.id), [a.id])
+            equal(teal.recall("the and of"), teal.recall(""))
+            equal(teal.recall("", limit: 1).map(\.id), [b.id])
+            equal(teal.recall("nothing matches this"), [])
+            // Another color sees none of it; a color is never a path.
+            equal(MemoryStore(lanesDir: root, color: "red").all(), [])
+            equal(MemoryStore(lanesDir: root, color: "../teal").dir.lastPathComponent, "orange")
+            expect((try? teal.remember("   ", from: "x")) == nil)
+            expect((try? teal.remember(String(repeating: "x", count: MemoryStore.maxChars + 1), from: "x")) == nil)
+            expect((try? teal.forget("../../etc")) == nil)
+            try teal.forget(a.id)
+            equal(teal.all().map(\.id), [b.id])
+            expect((try? teal.forget(a.id)) == nil)
+        }
+
+        test("Memory: a file a person edited still reads") {
+            let m = Memory.parse(id: "20261216-100000-abcd", markdown: "Just a note, no frontmatter.\n")
+            equal(m.text, "Just a note, no frontmatter.")
+            equal(m.from, "")
+            let full = Memory(id: "20261216-100000-abcd", created: "2026-12-16T10:00:00", from: "Claude · Work",
+                              tags: ["a", "b"], text: "Line one.\n---\nLine three: with a colon.")
+            equal(Memory.parse(id: full.id, markdown: full.markdown), full)
+        }
+
         print(failures == 0 ? "unit tests: \(checks) checks passed" : "unit tests: \(failures) of \(checks) failed")
         exit(failures == 0 ? 0 : 1)
     }

@@ -11,6 +11,7 @@ struct LanesWindow: View {
     @State private var expanded: String?
     @State private var removing: Profile?
     @State private var confirmWipe: Profile?
+    @State private var memoryOf: Profile?
     @Environment(\.openWindow) private var openWindow
 
     init(store: ProfileStore, expanded: String? = nil) {
@@ -65,11 +66,13 @@ struct LanesWindow: View {
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .onAppear {
             store.setUp()
+            store.checkMemory()
             takeRemoveRequest()
             hideLaunchWindow()
         }
         .onReceive(store.$removeRequest) { _ in takeRemoveRequest() }
         .sheet(isPresented: $store.showWelcome) { WelcomeSheet(store: store) }
+        .sheet(item: $memoryOf) { MemorySheet(store: store, profile: $0) }
         .sheet(isPresented: $store.showAdd) {
             AddSheet(existing: store.profiles, routesLinks: store.routeLinks,
                      initialColor: freeColor,
@@ -190,7 +193,10 @@ struct LanesWindow: View {
                         reveal: { store.revealData(p) },
                         export: { store.exportHistory(p) },
                         setColor: p.isDefault ? nil : { store.setColor(p, color: $0) },
-                        remove: p.isDefault ? nil : { removing = p }
+                        remove: p.isDefault ? nil : { removing = p },
+                        memory: store.memoryState(of: p),
+                        memoryCount: p.isDefault ? 0 : store.memories(of: p).count,
+                        showMemory: { memoryOf = p }
                     )
                 }
                 LaneMarking()
@@ -372,6 +378,10 @@ struct LaneDetail: View {
     var export: (() -> Void)? = nil
     let setColor: ((String) -> Void)?
     let remove: (() -> Void)?
+    // The shared memory: nil before `lanes memory` answers, and for Default.
+    var memory: MemoryState? = nil
+    var memoryCount = 0
+    var showMemory: (() -> Void)? = nil
     @State private var range: HistoryRange = .week
 
     private var tint: Color { profile.color.swatch }
@@ -441,6 +451,18 @@ struct LaneDetail: View {
                         }
                     }
                 }
+                if let memory, let showMemory {
+                    fact("Shared memory") {
+                        HStack(spacing: 6) {
+                            Text(memoryText(memory))
+                            if memoryCount > 0 || memory.state == .on {
+                                Button("Show", action: showMemory)
+                                    .buttonStyle(.link)
+                                    .foregroundStyle(tint)
+                            }
+                        }
+                    }
+                }
                 if let setColor {
                     fact("Color") {
                         ColorSwatches(selected: profile.colorName, size: 16, pick: setColor)
@@ -456,6 +478,17 @@ struct LaneDetail: View {
                 }
             }
             .frame(width: 230, alignment: .leading)
+        }
+    }
+
+    // "12 memories", or why there are none to use.
+    private func memoryText(_ m: MemoryState) -> String {
+        switch m.state {
+        case .on: return memoryCount == 1 ? "1 memory" : "\(memoryCount) memories"
+        case .pending: return "Changes at next launch"
+        case .off, .failed: return "Off"
+        case .other: return "Off: another server is named lanes"
+        case .invalid: return "Off: can't read the app's settings"
         }
     }
 

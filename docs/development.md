@@ -35,8 +35,11 @@ app/MenuBar.swift     the menu bar glyph and panel
 app/Settings.swift    settings
 app/Components.swift  shared views: meters, lane markings, tinted icons
 app/Changelog.swift   What's New: parses the bundled CHANGELOG.md
+app/Memory.swift      the shared memory's files: remember, recall, forget (also in lanes-mcp)
+app/MemoryView.swift  a color's memories, as a lane's drawer shows them
 app/Shared.swift      compiled into both app and widget: colors, limits, usage snapshot, meter
 app/Widget.swift      the WidgetKit extension
+mcp/LanesMCP.swift    lanes-mcp, the shared memory's MCP server, built with app/Memory.swift
 scripts/              release build, tests, releases, changelog, website, screenshots, the app icon
 CHANGELOG.md          release notes for GitHub, the website and What's New
 ```
@@ -68,8 +71,9 @@ is the newest `rate_limits` in `codex-home/sessions/`.
 
 Lanes builds with plain `swiftc`, with no Xcode project. `lanes gui` and the
 release build compile every file in `app/` except `Widget.swift` into the
-app, and `Widget.swift` with `Shared.swift` into the extension. The app
-targets macOS 13 and the widget macOS 14.
+app, `Widget.swift` with `Shared.swift` into the extension, and
+`mcp/LanesMCP.swift` with `app/Memory.swift` into `lanes-mcp`, the shared
+memory's server. The app targets macOS 13 and the widget macOS 14.
 
 ## Release and tests
 

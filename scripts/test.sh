@@ -43,6 +43,12 @@ check "claude: runs on the profile's config" cli_says "$work_cfg -p hi" claude w
 check "claude: passes args without --" cli_says "$work_cfg --version" claude work --version
 check "claude: default clears CLAUDE_CONFIG_DIR" sh -c 'CLAUDE_CONFIG_DIR=/x HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude default 2>/dev/null | grep -qx "unset "' _ "$cli_home"
 check "claude: --best picks the roomiest" cli_says "$work_cfg " claude --best
+# With shared memory on, Claude Code gets the server with --mcp-config (built
+# from this checkout), except before a subcommand.
+print on > "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
+check "claude: memory on passes lanes-mcp" sh -c 'HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude work -- -p hi 2>/dev/null | grep -qF -- "--mcp-config {\"mcpServers\":{\"lanes\":{\"command\":\"$1/Library/Application Support/Lanes/bin/lanes-mcp\",\"args\":[\"--lane\",\"Work\"]}}} -p hi"' _ "$cli_home"
+check "claude: but not before a subcommand" cli_says "$work_cfg mcp list" claude work -- mcp list
+rm "$cli_home/Library/Application Support/Lanes/profiles/Work/.lanes-memory"
 check "claude: unknown profile fails" sh -c '! HOME="$1" PATH="$1/bin:/usr/bin:/bin" zsh bin/lanes claude ghost' _ "$cli_home"
 # .lanes-provider: "claude" (or none) is today's behavior; a provider this
 # Lanes doesn't know is never launched (as Claude or otherwise).
@@ -237,6 +243,35 @@ check "doctor: the warning doesn't show the account" sh -c '! HOME="$1" LANES_WA
 print '{"lastKnownAccountUuid":"11111111-test"}' > "$acct_dir/Twin/config.json"
 check "doctor: different accounts don't" sh -c '! HOME="$1" LANES_WATCH_LABEL="$2" zsh "$3" doctor --tsv | grep -q "	account:"' _ "$sandbox" "$label" "$installed/Contents/Resources/lanes"
 rm -rf "$acct_dir/Twin" "$acct_dir/Test/config.json"
+# Shared memory: the app's lanes-mcp, registered in a lane, shared by its color.
+lanes_mem() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" memory "$@" }
+mem_tool="$sandbox/Library/Application Support/Lanes/bin/lanes-mcp"
+desktop_cfg="$acct_dir/Test/claude_desktop_config.json"
+check "memory: the app ships lanes-mcp" test -x "$installed/Contents/Resources/lanes-mcp"
+check "memory: on succeeds" lanes_mem on test
+check "memory: lanes-mcp installed beside the profiles" test -x "$mem_tool"
+check "memory: lanes-mcp is not quarantined" not_quarantined "$mem_tool"
+check "memory: registered in Claude Desktop's config" sh -c 'grep -qF "\"--lane\"" "$1" && grep -qF "$2" "$1"' _ "$desktop_cfg" "$mem_tool"
+check "memory: status says on" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory --tsv | grep -q "^Test	claude	on	"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+# Two lanes of one color share; another color sees nothing.
+mkdir -p "$acct_dir/Twin" "$acct_dir/Other"
+cp "$acct_dir/Test/.lanes-color" "$acct_dir/Twin/.lanes-color" 2>/dev/null || true
+print red > "$acct_dir/Other/.lanes-color"
+[[ "$(cat "$acct_dir/Test/.lanes-color" 2>/dev/null)" == red ]] && print blue > "$acct_dir/Other/.lanes-color"
+mcp_call() {
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" |
+    HOME="$sandbox" "$mem_tool" --lane "$1"
+}
+check "memory: remember saves a file" sh -c '[ -n "$(printf "%s" "$1" | grep "Saved as")" ]' _ "$(mcp_call Test remember '{"text":"Bianchi pays at 60 days."}')"
+check "memory: the same color recalls it" sh -c 'printf "%s" "$1" | grep -q "Bianchi pays at 60 days"' _ "$(mcp_call Twin recall '{"query":"bianchi"}')"
+check "memory: another color doesn't" sh -c '! printf "%s" "$1" | grep -q "Bianchi"' _ "$(mcp_call Other recall '{"query":"bianchi"}')"
+check "memory: a lane that isn't a profile gets an error" sh -c 'printf "%s" "$1" | grep -q "isError"' _ "$(mcp_call ../x recall '{}')"
+check "memory: off removes it" lanes_mem off test
+check "memory: and leaves no entry" sh -c '! grep -q lanes-mcp "$1"' _ "$desktop_cfg"
+check "memory: a server named lanes of the user's own is left alone" sh -c 'printf "%s\n" "{\"mcpServers\":{\"lanes\":{\"command\":\"/x/mine\"}}}" > "$1" && HOME="$2" LANES_FROM_CHOOSER=1 zsh "$3" memory on test >/dev/null 2>&1; grep -q /x/mine "$1" && ! grep -q lanes-mcp "$1"' _ "$desktop_cfg" "$sandbox" "$installed/Contents/Resources/lanes"
+check "memory: invalid JSON is left alone and reported" sh -c 'printf "{nope" > "$1" && ! HOME="$2" LANES_FROM_CHOOSER=1 zsh "$3" memory on test >/dev/null 2>&1; [ "$(cat "$1")" = "{nope" ]' _ "$desktop_cfg" "$sandbox" "$installed/Contents/Resources/lanes"
+rm -rf "$acct_dir/Twin" "$acct_dir/Other" "$desktop_cfg" "$desktop_cfg.lanes-backup" "$acct_dir/Test/.lanes-memory" "$sandbox/Library/Application Support/Lanes/memory"
 # A ChatGPT profile, where ChatGPT is installed (its app is only read).
 if [[ -d /Applications/ChatGPT.app ]]; then
   lanes_sb() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" "$@" }
@@ -248,6 +283,11 @@ if [[ -d /Applications/ChatGPT.app ]]; then
   check "chatgpt: without --provider, a ChatGPT name isn't guessed" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" add gpt 2>"$1/err" && grep -q "add gpt --provider chatgpt" "$1/err" && grep -q "add gpt --provider claude" "$1/err"' _ "$sandbox" "$installed/Contents/Resources/lanes"
   check "chatgpt: a Claude profile writes no provider file" test ! -e "$sandbox/Library/Application Support/Lanes/profiles/Test/.lanes-provider"
   check "chatgpt: doctor checks ChatGPT is installed" doctor_says ok chatgpt
+  gpt_toml="$gpt_dir/codex-home/config.toml"
+  mkdir -p "${gpt_toml:h}"
+  printf 'model = "x"' > "$gpt_toml"
+  check "chatgpt: memory on adds an [mcp_servers.lanes] table" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on chatgpt:gpt && grep -qx "\[mcp_servers.lanes\]" "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
+  check "chatgpt: memory off takes it out again" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory off chatgpt:gpt && ! grep -q lanes "$3" && grep -qx "model = \"x\"" "$3"' _ "$sandbox" "$installed/Contents/Resources/lanes" "$gpt_toml"
   check "chatgpt: doctor finds its launcher" doctor_says ok "launcher:Gpt"
   check "chatgpt: statusline leaves it out" sh -c '! HOME="$1" zsh "$2" statusline --tsv | grep -q "^Gpt"' _ "$sandbox" "$installed/Contents/Resources/lanes"
   # "Test" on ChatGPT next to the Claude "Test": its own folder, launcher

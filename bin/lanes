@@ -644,6 +644,14 @@ color_name() {
   (( ${COLORS[(Ie)$c]} )) && print -- "$c"
 }
 
+# A stored color by the palette's name, as the app shows it (orange → coral).
+color_label() {
+  case "$1" in
+    orange) print -- coral ;; yellow) print -- amber ;; blue) print -- azure ;; purple) print -- violet ;;
+    *) print -- "$1" ;;
+  esac
+}
+
 # Bumped when the way profile icons are drawn changes, so every clone and
 # launcher is re-iconed once (see ensure_clone, sync_install).
 ICON_VERSION=2
@@ -1356,6 +1364,7 @@ launch_profile() {
   fi
 
   ensure_clone "$claude_app" "$clone" "$color" "$provider"
+  memory_sync "$data_dir"
   launch_clone "$clone" "$data_dir"
 }
 
@@ -1424,6 +1433,9 @@ profile_of_config_dir() {
   fi
 }
 
+# Claude Code's subcommands: `claude mcp list` and the like.
+CLAUDE_SUBCOMMANDS="mcp config auth doctor update upgrade install setup-token migrate-installer plugin plugins agents"
+
 cmd_claude() {
   local raw="${1:-}" display cli
   [[ -n "$raw" ]] || err "Usage: lanes claude <name> | --best [-- <claude args>]"
@@ -1454,6 +1466,14 @@ cmd_claude() {
   cfg="$data_dir/$(provider_value claude config_dir)"
   mkdir -p "$cfg"
   print -u2 -- "ℹ Claude Code on $display"
+  # The lane's shared memory: Claude Code doesn't read Desktop's config, and
+  # writing it into claude-config would show it twice in the Code tab. Not
+  # before a subcommand, which takes its own options.
+  local tool
+  if [[ -f "$data_dir/$MEMORY_MARK" ]] && tool=$(ensure_mcp_tool) &&
+     ! (( ${${(s: :)CLAUDE_SUBCOMMANDS}[(Ie)${1:-}]} )); then
+    set -- --mcp-config "$(memory_mcp_json "$tool" "${data_dir:t}")" "$@"
+  fi
   exec env "$(provider_value claude config_env)=$cfg" "$cli" "$@"
 }
 
@@ -1606,6 +1626,294 @@ JS
   done
   [[ "$mode" == status && "$out" == *$'\toff\t'* ]] && info "Turn it on with: lanes statusline on"
   [[ "$mode" == on ]] && info "Claude Code picks it up in its next session."
+  return $failed
+}
+
+# ---- shared memory -------------------------------------------------------------
+# lanes-mcp (mcp/LanesMCP.swift) is an MCP server that gives a lane's apps a
+# memory shared with the other lanes of its color: one markdown file per fact
+# in $MEMORY_DIR/<color>/. `lanes memory on` registers it in a lane, in one
+# place per surface:
+#   Claude:  claude_desktop_config.json, read by the app's chat and Code tab.
+#            Never in claude-config too, or the Code tab lists it twice;
+#            `lanes claude` passes it with --mcp-config instead.
+#   ChatGPT: codex-home/config.toml, read by Work and `lanes codex`.
+# A .lanes-memory file in the profile folder says it's on. The apps read
+# their config only at start, and may write it while they run, so a running
+# lane's config is left alone: launch_profile brings it in line with
+# .lanes-memory the next time it starts. Only Lanes' own entry is ever added
+# or removed, and the first change to a file keeps a copy beside it as
+# <file>.lanes-backup.
+
+MCP_NAME=lanes-mcp
+# A stable path for the apps' configs: the app's bundle may move, and caches
+# get emptied.
+MCP_TOOL="$DATA_DIR/bin/$MCP_NAME"
+MEMORY_DIR="$DATA_DIR/memory"
+MEMORY_MARK=".lanes-memory"
+TOML_BEGIN="# >>> Lanes shared memory (lanes memory off removes it)"
+TOML_END="# <<< Lanes shared memory"
+
+# Compiles lanes-mcp to $1 from a repo checkout. Needs swiftc.
+build_mcp() {
+  local src="${SCRIPT_PATH:h:h}"
+  command -v swiftc >/dev/null 2>&1 || return 1
+  [[ -f "$src/mcp/LanesMCP.swift" && -f "$src/app/Memory.swift" ]] || return 1
+  swift_compile "$1" -parse-as-library "$src/app/Memory.swift" "$src/mcp/LanesMCP.swift" || return 1
+  /usr/bin/codesign --force --sign - --identifier "$BUNDLE_PREFIX.mcp" "$1" 2>/dev/null || true
+}
+
+# Prints the path of an up-to-date lanes-mcp at $MCP_TOOL, installing it
+# first if needed: compiled from a repo checkout's sources, or copied from
+# the app, which ships it prebuilt.
+ensure_mcp_tool() {
+  local src="${SCRIPT_PATH:h:h}" m prebuilt=""
+  if [[ -f "$src/mcp/LanesMCP.swift" ]]; then
+    if [[ ! -x "$MCP_TOOL" || "$src/mcp/LanesMCP.swift" -nt "$MCP_TOOL" || "$src/app/Memory.swift" -nt "$MCP_TOOL" ]]; then
+      with_lock "$CACHE_DIR/.mcp.lock" install_mcp_tool "" || return 1
+    fi
+  else
+    m=$(manager_app) && [[ -x "$m/Contents/Resources/$MCP_NAME" ]] && prebuilt="$m/Contents/Resources/$MCP_NAME"
+    [[ -n "$prebuilt" ]] || { [[ -x "$MCP_TOOL" ]] && { print -r -- "$MCP_TOOL"; return 0 }; return 1 }
+    if ! cmp -s "$prebuilt" "$MCP_TOOL"; then
+      with_lock "$CACHE_DIR/.mcp.lock" install_mcp_tool "$prebuilt" || return 1
+    fi
+  fi
+  [[ -x "$MCP_TOOL" ]] || return 1
+  print -r -- "$MCP_TOOL"
+}
+
+# Puts lanes-mcp at $MCP_TOOL: a copy of $1, or a build when $1 is empty.
+# Copied aside and renamed into place, so an app starting the server never
+# runs half a file, and one still running the old copy keeps it. The copy
+# drops the download's quarantine flag: the apps exec it outside the app the
+# user approved in Gatekeeper (see install_helper).
+install_mcp_tool() {
+  local new="${MCP_TOOL:h}/.$MCP_NAME.new-$$"
+  mkdir -p "${MCP_TOOL:h}" || return 1
+  if [[ -n "$1" ]]; then
+    cp "$1" "$new" || { rm -f "$new"; return 1 }
+    xattr -d com.apple.quarantine "$new" 2>/dev/null || true
+  else
+    build_mcp "$new" >/dev/null 2>&1 || { rm -f "$new"; return 1 }
+  fi
+  chmod 755 "$new"
+  mv -f "$new" "$MCP_TOOL"
+}
+
+# The file a lane's apps read their MCP servers from.
+memory_config_file() {
+  case "$(named_provider_of_profile "$1")" in
+    chatgpt) print -r -- "$(config_dir_of_profile "$1")/config.toml" ;;
+    *)       print -r -- "$1/claude_desktop_config.json" ;;
+  esac
+}
+
+# Reads or changes Lanes' entry in the lane's config. $1: status, on or off;
+# $2: profile folder; $3: lanes-mcp's path (for on). Prints the state:
+#   on, off       Lanes' entry is there or isn't
+#   added, removed  what on and off just did
+#   other         a server named "lanes" that isn't Lanes': left alone
+#   invalid       a config that isn't valid JSON: left alone
+#   failed        couldn't write it
+memory_config() {
+  local mode="$1" d="$2" tool="${3:-}" file
+  file=$(memory_config_file "$d")
+  if [[ "$(named_provider_of_profile "$d")" == chatgpt ]]; then
+    memory_config_toml "$mode" "$file" "$tool" "${d:t}"
+  else
+    memory_config_json "$mode" "$file" "$tool" "${d:t}"
+  fi
+}
+
+# Claude Desktop's claude_desktop_config.json: mcpServers.lanes.
+memory_config_json() {
+  osascript -l JavaScript - "$@" <<'JS'
+ObjC.import('Foundation')
+function run([mode, file, tool, lane]) {
+  const fm = $.NSFileManager.defaultManager
+  const read = p => fm.fileExistsAtPath(p) ? $.NSString.stringWithContentsOfFileEncodingError(p, $.NSUTF8StringEncoding, null).js : null
+  const write = (p, s) => $(s).writeToFileAtomicallyEncodingError(p, true, $.NSUTF8StringEncoding, null)
+  const text = read(file)
+  let json = {}
+  if (text !== null && text.trim()) {
+    try { json = JSON.parse(text) } catch (e) { return 'invalid' }
+    if (typeof json !== 'object' || json === null || Array.isArray(json)) return 'invalid'
+  }
+  const servers = json.mcpServers
+  if (servers !== undefined && (typeof servers !== 'object' || servers === null || Array.isArray(servers))) return 'invalid'
+  const s = servers && servers.lanes
+  const state = !s ? 'off' : (typeof s.command === 'string' && s.command.endsWith('/lanes-mcp')) ? 'on' : 'other'
+  if (mode === 'status' || (mode === 'on' && state !== 'off') || (mode === 'off' && state !== 'on')) return state
+  if (text !== null && !fm.fileExistsAtPath(file + '.lanes-backup')) write(file + '.lanes-backup', text)
+  if (mode === 'on') {
+    json.mcpServers = Object.assign(servers || {}, { lanes: { command: tool, args: ['--lane', lane] } })
+  } else {
+    delete servers.lanes
+    if (!Object.keys(servers).length) delete json.mcpServers
+  }
+  return write(file, JSON.stringify(json, null, 2) + '\n') ? (mode === 'on' ? 'added' : 'removed') : 'failed'
+}
+JS
+}
+
+# Codex's config.toml: an [mcp_servers.lanes] table between two marker
+# comments, so it can be taken out again without parsing TOML.
+memory_config_toml() {
+  local mode="$1" file="$2" tool="$3" lane="$4" state=off
+  if [[ -f "$file" ]] && grep -qF -- "$TOML_BEGIN" "$file"; then
+    state=on
+  elif [[ -f "$file" ]] && grep -qE '^[[:space:]]*\[[[:space:]]*mcp_servers[[:space:]]*\.[[:space:]]*"?lanes"?[[:space:]]*\]' "$file"; then
+    state=other
+  fi
+  if [[ "$mode" == status || ( "$mode" == on && "$state" != off ) || ( "$mode" == off && "$state" != on ) ]]; then
+    print -- "$state"
+    return 0
+  fi
+  [[ -f "$file" && ! -e "$file.lanes-backup" ]] && cp "$file" "$file.lanes-backup"
+  local tmp="$file.lanes-new-$$"
+  {
+    if [[ -f "$file" ]]; then
+      if [[ "$mode" == off ]]; then
+        TOML_BEGIN="$TOML_BEGIN" TOML_END="$TOML_END" awk '
+          $0 == ENVIRON["TOML_BEGIN"] { skip = 1; next }
+          skip && $0 == ENVIRON["TOML_END"] { skip = 0; next }
+          !skip' "$file"
+      else
+        cat "$file"
+        # A file that doesn't end in a newline would glue the marker to its
+        # last line.
+        [[ -s "$file" && "$(tail -c 1 "$file")" != "" ]] && print
+      fi
+    fi
+    if [[ "$mode" == on ]]; then
+      print -r -- "$TOML_BEGIN"
+      print -r -- "[mcp_servers.lanes]"
+      print -r -- "command = $(toml_string "$tool")"
+      print -r -- "args = [\"--lane\", $(toml_string "$lane")]"
+      print -r -- "$TOML_END"
+    fi
+  } > "$tmp" 2>/dev/null && mv -f "$tmp" "$file" 2>/dev/null || { rm -f "$tmp"; print -- failed; return 0 }
+  [[ "$mode" == on ]] && print -- added || print -- removed
+}
+
+# A TOML basic string.
+toml_string() {
+  local s="${1//\\/\\\\}"
+  print -r -- "\"${s//\"/\\\"}\""
+}
+
+# The JSON for `claude --mcp-config`: the same entry as in Desktop's config.
+memory_mcp_json() {
+  local tool="${1//\\/\\\\}" lane="${2//\\/\\\\}"
+  print -r -- "{\"mcpServers\":{\"lanes\":{\"command\":\"${tool//\"/\\\"}\",\"args\":[\"--lane\",\"${lane//\"/\\\"}\"]}}}"
+}
+
+# At launch, while the lane's app isn't running: its config follows
+# .lanes-memory. Quiet: a launch never fails over memory. A lane that never
+# had memory costs one grep.
+memory_sync() {
+  local d="$1" tool file
+  if [[ -f "$d/$MEMORY_MARK" ]]; then
+    tool=$(ensure_mcp_tool) || return 0
+    memory_config on "$d" "$tool" >/dev/null 2>&1 || true
+  else
+    file=$(memory_config_file "$d")
+    [[ -f "$file" ]] && grep -qF -- "$MCP_NAME" "$file" 2>/dev/null || return 0
+    memory_config off "$d" >/dev/null 2>&1 || true
+  fi
+}
+
+# One lane: prints its state for `lanes memory`. Beyond memory_config's:
+#   pending  .lanes-memory and the config disagree because the app is
+#            running; it catches up the next time the lane starts
+memory_profile() {
+  local mode="$1" d="$2" tool="${3:-}" cfg running=""
+  [[ -n "$(instance_pid "$d")" ]] && running=1
+  case "$mode" in
+    on)
+      if [[ -n "$running" ]]; then
+        cfg=$(memory_config status "$d")
+        [[ "$cfg" == other || "$cfg" == invalid ]] && { print -- "$cfg"; return 0 }
+        print -r -- "$(date +%Y-%m-%dT%H:%M:%S)" > "$d/$MEMORY_MARK"
+        [[ "$cfg" == on ]] && print -- on || print -- pending
+        return 0
+      fi
+      cfg=$(memory_config on "$d" "$tool")
+      [[ "$cfg" == on || "$cfg" == added ]] && print -r -- "$(date +%Y-%m-%dT%H:%M:%S)" > "$d/$MEMORY_MARK"
+      print -- "$cfg" ;;
+    off)
+      rm -f "$d/$MEMORY_MARK"
+      if [[ -n "$running" ]]; then
+        cfg=$(memory_config status "$d")
+        [[ "$cfg" == on ]] && print -- pending || print -- "$cfg"
+        return 0
+      fi
+      memory_config off "$d" ;;
+    *)
+      cfg=$(memory_config status "$d")
+      if [[ -f "$d/$MEMORY_MARK" ]]; then
+        [[ "$cfg" == off ]] && print -- pending || print -- "$cfg"
+      else
+        [[ "$cfg" == on ]] && print -- pending || print -- "$cfg"
+      fi ;;
+  esac
+}
+
+# --tsv: name, provider, state, color, config file, profile folder.
+cmd_memory() {
+  local mode=status tsv=0 d
+  local -a dirs
+  while (( $# )); do
+    case "$1" in
+      status|on|off) mode=$1 ;;
+      --tsv) tsv=1 ;;
+      -*) err "Unknown option: $1 (try: lanes memory [status|on|off] [<name>…])" ;;
+      *) d=$(resolve_profile "$1" "" memory "$mode") || exit 1; dirs+=("$d") ;;
+    esac
+    shift
+  done
+  if (( ! $#dirs )); then
+    for d in "${(@f)$(profile_dirs)}"; do
+      [[ -n "$d" ]] && provider_known "$(provider_of_profile "$d")" && dirs+=("$d")
+    done
+  fi
+  (( $#dirs )) || err "No profile to set up. Create one with: lanes add <name>"
+  local tool=""
+  if [[ "$mode" == on ]]; then
+    tool=$(ensure_mcp_tool) ||
+      err "Couldn't install the memory server ($MCP_NAME). Update the app with lanes update, or build it from a repo checkout (needs Xcode tools)."
+  fi
+  local state name provider color line failed=0
+  local -a rows
+  for d in "${dirs[@]}"; do
+    state=$(memory_profile "$mode" "$d" "$tool")
+    name=$(display_of_profile "$d")
+    provider=$(named_provider_of_profile "$d")
+    color=$(color_of_profile "$d")
+    rows+=("$name"$'\t'"$provider"$'\t'"$state"$'\t'"$color"$'\t'"$(memory_config_file "$d")"$'\t'"${d:t}")
+  done
+  if (( tsv )); then
+    print -rl -- "${rows[@]}"
+    return 0
+  fi
+  local -a f
+  for line in "${rows[@]}"; do
+    f=("${(@ps:\t:)line}")
+    name="$(provider_name "${f[2]}") ${f[1]}"
+    case "${f[3]}" in
+      on)      ok "$name: shared memory on (the $(color_label "${f[4]}") lanes' memory)" ;;
+      added)   ok "$name: shared memory added (the $(color_label "${f[4]}") lanes' memory)" ;;
+      off)     info "$name: no shared memory${${mode:#status}:+ (nothing to remove)}" ;;
+      removed) ok "$name: shared memory removed" ;;
+      pending) info "$name: running; the change applies the next time it starts" ;;
+      other)   info "$name: already has an MCP server named \"lanes\", left alone (${f[5]})" ;;
+      invalid) warn "$name: ${f[5]} isn't valid JSON, left alone"; failed=1 ;;
+      failed)  warn "$name: could not write ${f[5]}"; failed=1 ;;
+    esac
+  done
+  [[ "$mode" == status && "$rows" == *$'\toff\t'* ]] && info "Turn it on with: lanes memory on [<name>…]"
+  [[ "$mode" != status ]] && info "Memories are markdown files in $MEMORY_DIR/<color>/."
   return $failed
 }
 
@@ -2202,6 +2510,7 @@ build_manager_app() {
   build_widget "$bundle/Contents/PlugIns/LanesWidget.appex" "$widget" "$shared" ||
     err "Compiling the widget failed."
   build_helper "$bundle/Contents/Resources/$HELPER_NAME.app" || err "Compiling the helper failed."
+  build_mcp "$bundle/Contents/Resources/$MCP_NAME" || err "Compiling the memory server failed."
 
   cat > "$bundle/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -2818,6 +3127,11 @@ USAGE
   lanes history [<name>] [--days N] [--json]
                                    Up to 30 days of usage readings, as CSV
 
+SHARED MEMORY
+  lanes memory [status|on|off] [<name>…]
+                                   Give the lanes' apps a memory shared by every
+                                   lane of the same color (an MCP server, lanes-mcp)
+
 MAINTENANCE
   lanes doctor [--fix] [--tsv]     Check Claude, the app, launchers, watchdog,
                                    Keychain and sign-ins; --fix repairs what it can
@@ -2849,6 +3163,7 @@ case "${1:-help}" in
   claude)  shift; cmd_claude "$@" ;;
   codex)   shift; cmd_codex "$@" ;;
   statusline) shift; cmd_statusline "$@" ;;
+  memory)  shift; cmd_memory "$@" ;;
   whats-new) shift; cmd_whats_new "$@" ;;
   watch)   shift; cmd_watch "$@" ;;
   watchdog) shift; cmd_watchdog "$@" ;;

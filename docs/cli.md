@@ -69,6 +69,7 @@ asks when Work is only on ChatGPT.
 | `lanes claude <name> [--] [<args>]` | Runs Claude Code (`claude`) in this terminal on the profile's own config dir, the same one its Code and Cowork tabs use, so it shares their sign-in, settings and history. `--best` picks the profile with the most 5-hour room, and `default` runs it on your usual `~/.claude`. Every other argument goes to `claude`. Put a `--` before them if one would clash with Lanes' own arguments: `lanes claude work -- -p "…"`. A ChatGPT profile is refused. |
 | `lanes codex <name> [--] [<args>]` | Runs Codex (`codex`) in this terminal with the ChatGPT profile's own Codex home (`CODEX_HOME`), the one its app uses, so it shares the app's sign-in, settings and sessions. `--best` picks the ChatGPT profile with the most room, and `default` runs it on your usual `~/.codex`. Without a `codex` on the PATH it uses the copy inside ChatGPT.app. A Claude profile is refused. |
 | `lanes statusline [status \| on \| off] [<name>…]` | Shows, adds or removes Lanes' status line in Claude Code's settings, for every profile or the ones you name. See [The status line](#the-status-line). |
+| `lanes memory [status \| on \| off] [<name>…]` | Shows, adds or removes the shared memory in each profile's app settings, for every profile or the ones you name. See [Shared memory](#shared-memory). |
 | `lanes list [--refs]` | Profiles, their apps, their data folders, and whether each launcher is in place. `--refs` prints only what to type for each (`Work`, or `chatgpt:Work` when the name is on two apps). |
 | `lanes color <name> <color> [--provider <p>]` | Changes a profile's color. A running profile picks it up on its next launch. |
 | `lanes rename <name> <new name> [--provider <p>]` | Renames a profile, its launcher and its Dock app. Its data folder stays as it is, so its sign-in, chats and history come along. Quit the profile first. |
@@ -231,6 +232,44 @@ its own is left alone. To set one up by hand instead:
   "statusLine": { "type": "command", "command": "lanes usage --statusline" }
 }
 ```
+
+## Shared memory
+
+With the shared memory on, what one lane's apps remember, the other lanes of
+the same color can recall. A fact saved in Claude Work's chat can be found by
+ChatGPT Work, by `lanes claude work` and by `lanes codex chatgpt:work`, as long
+as both Work lanes wear the same color. Nothing crosses to another color.
+
+Turn it on with **Settings → General → Shared Memory**, or:
+
+```sh
+lanes memory on              # every profile
+lanes memory on work         # just one
+lanes memory                 # where it's on
+lanes memory off             # take it out again; the memories stay
+```
+
+It's an MCP server, `lanes-mcp`, with three tools: `remember`, `recall` and
+`forget`. Lanes installs it in `~/Library/Application Support/Lanes/bin` and
+adds it to one file per lane, keeping a copy of the file beside it as
+`<file>.lanes-backup` the first time:
+
+- **Claude:** `claude_desktop_config.json` in the profile folder, read by
+  the app's chat and its Code tab. `lanes claude` passes it with
+  `--mcp-config`, so it isn't written to `claude-config` too, where the Code
+  tab would list it twice.
+- **ChatGPT:** `codex-home/config.toml`, read by Work and by `lanes codex`.
+  ChatGPT's chat has no local MCP servers; it hands off to Work.
+
+The apps read these files only when they start, so a lane that's open picks
+the change up the next time it launches, and Lanes doesn't touch its file
+until then. A server of your own that's already named `lanes` is left
+alone.
+
+The memories are markdown files, one per fact, in
+`~/Library/Application Support/Lanes/memory/<color>/`. Read, edit or delete
+them with any editor, or from the lane's drawer: **Shared memory → Show**.
+Recoloring a lane moves it to the other color's memory at once.
 
 ### Example: every profile on one line
 

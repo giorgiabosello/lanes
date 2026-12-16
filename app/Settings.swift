@@ -54,6 +54,7 @@ struct SettingsView: View {
             if let initialTab { tab = initialTab }
             store.checkHealth()
             store.checkStatusLine()
+            store.checkMemory()
         }
     }
 
@@ -96,6 +97,23 @@ struct SettingsView: View {
             Text("Claude Code")
         } footer: {
             note("In the Terminal, lanes claude <name> runs Claude Code on a profile's account.")
+        }
+        Section {
+            LabeledContent {
+                if store.isUpdatingMemory {
+                    ProgressView().controlSize(.small)
+                } else if !store.memoryOff.isEmpty {
+                    Button("Turn On") { store.confirmMemory(on: true) }
+                } else if store.memory.contains(where: { $0.state == .on || $0.state == .pending }) {
+                    Button("Turn Off") { store.confirmMemory(on: false) }
+                }
+            } label: {
+                described("Memory shared by lanes of one color", store.memorySummary)
+            }
+        } header: {
+            Text("Shared Memory")
+        } footer: {
+            note("What one lane's apps remember, the others of its color can recall: Claude's chat and Code tab, ChatGPT's Work, lanes claude and lanes codex.")
         }
         Section {
             Toggle(isOn: $store.routeLinks) {
