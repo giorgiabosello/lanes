@@ -69,7 +69,7 @@ asks when Work is only on ChatGPT.
 | `lanes claude <name> [--] [<args>]` | Runs Claude Code (`claude`) in this terminal on the profile's own config dir, the same one its Code and Cowork tabs use, so it shares their sign-in, settings and history. `--best` picks the profile with the most 5-hour room, and `default` runs it on your usual `~/.claude`. Every other argument goes to `claude`. Put a `--` before them if one would clash with Lanes' own arguments: `lanes claude work -- -p "…"`. A ChatGPT profile is refused. |
 | `lanes codex <name> [--] [<args>]` | Runs Codex (`codex`) in this terminal with the ChatGPT profile's own Codex home (`CODEX_HOME`), the one its app uses, so it shares the app's sign-in, settings and sessions. `--best` picks the ChatGPT profile with the most room, and `default` runs it on your usual `~/.codex`. Without a `codex` on the PATH it uses the copy inside ChatGPT.app. A Claude profile is refused. |
 | `lanes statusline [status \| on \| off] [<name>…]` | Shows, adds or removes Lanes' status line in Claude Code's settings, for every profile or the ones you name. See [The status line](#the-status-line). |
-| `lanes memory [status \| on \| off] [<name>…]` | Shows, adds or removes the shared memory in each profile's app settings, for every profile or the ones you name. See [Shared memory](#shared-memory). |
+| `lanes memory [status \| on \| off] [<name>…]` | Shows, adds or removes the shared memory in each profile's app settings, for every profile or the ones you name. See [Shared memory](#shared-memory).  `lanes memory new-lanes [on \| off]` says whether profiles created from now on start with it. |
 | `lanes list [--refs]` | Profiles, their apps, their data folders, and whether each launcher is in place. `--refs` prints only what to type for each (`Work`, or `chatgpt:Work` when the name is on two apps). |
 | `lanes color <name> <color> [--provider <p>]` | Changes a profile's color. A running profile picks it up on its next launch. |
 | `lanes rename <name> <new name> [--provider <p>]` | Renames a profile, its launcher and its Dock app. Its data folder stays as it is, so its sign-in, chats and history come along. Quit the profile first. |
@@ -248,6 +248,7 @@ lanes memory on              # every profile
 lanes memory on work         # just one
 lanes memory                 # where it's on
 lanes memory off             # take it out again; the memories stay
+lanes memory new-lanes on    # lanes created from now on start with it
 ```
 
 It's an MCP server, `lanes-mcp`, with three tools: `remember`, `recall` and

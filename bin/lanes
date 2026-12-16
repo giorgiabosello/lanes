@@ -1195,6 +1195,10 @@ cmd_add() {
   color=$(color_name "$color") || err "Unknown color '$given'. Available: ${COLORS[*]}"
   print -- "$color" > "$data_dir/.lanes-color"
   [[ "$provider" == claude ]] || print -- "$provider" > "$data_dir/.lanes-provider"
+  # Its app isn't running yet: the first launch registers the server.
+  if (( ! existed )) && [[ -f "$MEMORY_NEW_LANES" ]]; then
+    print -r -- "$(date +%Y-%m-%dT%H:%M:%S)" > "$data_dir/$MEMORY_MARK"
+  fi
   app_path=$(launcher_of_profile "$data_dir")
 
   build_launcher "$data_dir" "$color" "$claude_app" "$provider"
@@ -1651,6 +1655,8 @@ MCP_NAME=lanes-mcp
 MCP_TOOL="$DATA_DIR/bin/$MCP_NAME"
 MEMORY_DIR="$DATA_DIR/memory"
 MEMORY_MARK=".lanes-memory"
+# Present: every lane created from now on starts with the memory on.
+MEMORY_NEW_LANES="$DATA_DIR/.memory-new-lanes"
 TOML_BEGIN="# >>> Lanes shared memory (lanes memory off removes it)"
 TOML_END="# <<< Lanes shared memory"
 
@@ -1864,6 +1870,21 @@ memory_profile() {
 cmd_memory() {
   local mode=status tsv=0 d
   local -a dirs
+  # `lanes memory new-lanes [on|off]`: whether lanes add turns it on.
+  if [[ "${1:-}" == new-lanes ]]; then
+    case "${2:-status}" in
+      on)  mkdir -p "$DATA_DIR" && : > "$MEMORY_NEW_LANES" ;;
+      off) rm -f "$MEMORY_NEW_LANES" ;;
+      status) ;;
+      *) err "Usage: lanes memory new-lanes [on|off]" ;;
+    esac
+    if [[ -f "$MEMORY_NEW_LANES" ]]; then
+      ok "New lanes start with the shared memory on."
+    else
+      info "New lanes start with the shared memory off. Turn it on with: lanes memory new-lanes on"
+    fi
+    return 0
+  fi
   while (( $# )); do
     case "$1" in
       status|on|off) mode=$1 ;;
@@ -3132,6 +3153,7 @@ SHARED MEMORY
   lanes memory [status|on|off] [<name>…]
                                    Give the lanes' apps a memory shared by every
                                    lane of the same color (an MCP server, lanes-mcp)
+  lanes memory new-lanes [on|off]  Whether lanes created from now on start with it
 
 MAINTENANCE
   lanes doctor [--fix] [--tsv]     Check Claude, the app, launchers, watchdog,

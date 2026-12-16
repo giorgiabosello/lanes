@@ -116,6 +116,9 @@ struct SettingsView: View {
             } label: {
                 described("Memory shared by lanes of one color", store.memorySummary)
             }
+            Toggle(isOn: Binding(get: { store.memoryForNewLanes }, set: { store.setMemoryForNewLanes($0) })) {
+                described("Turn it on for new lanes", "Every lane you create from now on starts with it.")
+            }
         } header: {
             Text("Shared Memory")
         } footer: {

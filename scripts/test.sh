@@ -276,7 +276,11 @@ rm -rf "$acct_dir/Twin" "$acct_dir/Other" "$desktop_cfg" "$desktop_cfg.lanes-bac
 if [[ -d /Applications/ChatGPT.app ]]; then
   lanes_sb() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" "$@" }
   gpt_dir="$sandbox/Library/Application Support/Lanes/profiles/Gpt"
+  check "memory: new-lanes on" lanes_sb memory new-lanes on
   check "chatgpt: add --provider succeeds" lanes_sb add gpt --provider chatgpt --color blue
+  check "memory: a new lane starts with it on" test -f "$gpt_dir/.lanes-memory"
+  check "memory: new-lanes off" lanes_sb memory new-lanes off
+  rm -f "$gpt_dir/.lanes-memory"
   check "chatgpt: it records its provider" grep -qx chatgpt "$gpt_dir/.lanes-provider"
   check "chatgpt: launcher is named after ChatGPT" test -x "$sandbox/Applications/ChatGPT Gpt.app/Contents/MacOS/applet"
   check "chatgpt: launcher signature verifies" codesign --verify "$sandbox/Applications/ChatGPT Gpt.app"
