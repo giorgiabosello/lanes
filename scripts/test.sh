@@ -328,11 +328,18 @@ lanes_mem on test >/dev/null 2>&1
 mkdir -p "$acct_dir/Twin/claude-config" "$sandbox/.claude"
 ln -s "$mem_dots/settings.json" "$acct_dir/Twin/claude-config/settings.json"
 ln -s "$mem_dots/CLAUDE.md" "$sandbox/.claude/CLAUDE.md"
-check "memory: a file another lane or Claude Code reads too is reported" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on test 2>&1 | grep -q "left .*/settings.json alone" && HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on test 2>&1 | grep -q "left .*/CLAUDE.md alone"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+mem_out=$(lanes_mem on test 2>&1)
+check "memory: a file another lane or Claude Code reads too is reported" sh -c 'printf "%s" "$1" | grep -q "out of .*/settings.json" && printf "%s" "$1" | grep -q "out of .*/CLAUDE.md"' _ "$mem_out"
 check "memory: and Lanes takes its hooks and notes out of it" sh -c '! grep -q lanes-mcp "$1/settings.json" && grep -q "\"model\"" "$1/settings.json" && [ "$(cat "$1/CLAUDE.md")" = "# Mine" ]' _ "$mem_dots"
+check "memory: hooks left in a shared file do nothing" sh -c 'out=$(printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t4\"}" | HOME="$1" "$2" hook prompt --lane Test); [ -z "$out" ]' _ "$sandbox" "$mem_tool"
 lanes_mem off test >/dev/null 2>&1
 rm -rf "$acct_dir/Twin/claude-config" "$sandbox/.claude"
 rm -f "$hooks_cfg" "$hooks_cfg.lanes-backup" "$acct_dir/Test/claude-config/CLAUDE.md"
+# A folder linked as a whole counts before its files exist.
+check "memory: a lane's own files aren't shared" sh -c '[ -z "$(HOME="$1" "$2" shared --lane Test "$3")" ]' _ "$sandbox" "$mem_tool" "$acct_dir/Test/claude-config/CLAUDE.md"
+ln -s "$acct_dir/Test/claude-config" "$sandbox/.claude"
+check "memory: a linked folder is shared before its files exist" sh -c '[ ! -e "$3" ] && [ "$(HOME="$1" "$2" shared --lane Test "$3")" = shared ]' _ "$sandbox" "$mem_tool" "$acct_dir/Test/claude-config/CLAUDE.md"
+rm -f "$sandbox/.claude"
 rm -rf "$mem_dots"
 printf '# caff\350\n' > "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_mem on test >/dev/null 2>&1

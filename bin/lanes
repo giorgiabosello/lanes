@@ -1865,6 +1865,13 @@ memory_hooks_file() {
   esac
 }
 
+# True when another lane, or Claude Code or Codex outside Lanes, reads the
+# same file as $3, one of lane $2's (both link into one dotfiles folder):
+# Lanes keeps its hooks and notes out of it.
+memory_file_shared() {
+  [[ "$("$1" shared --lane "${2:t}" "$3" </dev/null 2>/dev/null)" == shared ]]
+}
+
 # The notes every session of the lane reads at its start, where the
 # snapshot goes.
 memory_notes_file() {
@@ -1885,7 +1892,7 @@ memory_hooks() {
   # A file another lane, or Claude Code or Codex outside Lanes, reads too
   # (a link into one dotfiles folder) gets no hooks: they'd run there with
   # this lane's memory and account. Ours come out of it instead.
-  if [[ "$mode" == on ]] && "$tool" shared --lane "${d:t}" "$file" </dev/null >/dev/null 2>&1; then
+  if [[ "$mode" == on ]] && memory_file_shared "$tool" "$d" "$file"; then
     mode=off
   fi
   lanes=$(stable_lanes_path)
@@ -2077,15 +2084,18 @@ cmd_memory() {
   local -a rows
   local file
   local -a shared
+  local -A hooks_shared
   for d in "${dirs[@]}"; do
     state=$(memory_profile "$mode" "$d" "$tool")
     [[ "$mode" == status ]] || memory_agent_sync "$d"
     name=$(display_of_profile "$d")
     provider=$(named_provider_of_profile "$d")
-    if [[ "$mode" == on ]]; then
+    if [[ "$mode" == on && "$state" == (on|added|pending-on) ]]; then
       for file in "$(memory_hooks_file "$d")" "$(memory_notes_file "$d")"; do
-        if "$tool" shared --lane "${d:t}" "$file" </dev/null >/dev/null 2>&1; then
-          shared+=("$(provider_name "$provider") $name"$'\t'"$file")
+        memory_file_shared "$tool" "$d" "$file" || continue
+        shared+=("$(provider_name "$provider") $name: Lanes keeps the memory out of $file and takes out what it had added, because another lane or Claude Code or Codex outside Lanes reads the same file. The memory server still works; for the rest, give this lane a file of its own.")
+        if [[ "$file" == "$(memory_hooks_file "$d")" ]]; then
+          hooks_shared[${d:t}]=1
         fi
       done
     fi
@@ -2117,8 +2127,7 @@ cmd_memory() {
   # (both link into one dotfiles folder): Lanes leaves it out, or one
   # lane's memory would reach the others.
   for line in "${shared[@]}"; do
-    f=("${(@ps:\t:)line}")
-    warn "${f[1]}: left ${f[2]} alone, because another lane or Claude Code or Codex outside Lanes reads the same file. The memory server still works; for the hooks and notes too, give this lane a file of its own."
+    warn "$line"
   done
   [[ "$mode" != status ]] && info "Memories are markdown files in $MEMORY_DIR/<color>/."
   # Codex runs a hook only once the user trusts it, and Lanes never does
@@ -2126,7 +2135,7 @@ cmd_memory() {
   if [[ "$mode" == on ]]; then
     for line in "${rows[@]}"; do
       f=("${(@ps:\t:)line}")
-      [[ "${f[2]}" == chatgpt && "${f[3]}" == (on|added|pending-on) ]] || continue
+      [[ "${f[2]}" == chatgpt && "${f[3]}" == (on|added|pending-on) && -z "${hooks_shared[${f[6]}]:-}" ]] || continue
       info "ChatGPT ${f[1]}: Codex asks once to trust Lanes' hooks. Run lanes codex chatgpt:$(slugify "${f[1]}") and choose Trust all and continue, or review them in ChatGPT's Settings → Hooks. Work's cloud chats don't run them; there the model uses the memory itself."
     done
   fi

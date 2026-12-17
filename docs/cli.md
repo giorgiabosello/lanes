@@ -301,16 +301,17 @@ in a ChatGPT project runs in the cloud; one in a folder of this Mac is local.
 The hooks live in `claude-config/settings.json` and `codex-home/hooks.json`.
 Lanes also keeps the color's newest memories in a marked section of the
 lane's `CLAUDE.md` or `AGENTS.md`, which every session reads when it
-starts. Only memories saved on purpose go there: the facts Lanes picks out
-on its own (tagged `auto`) come up only when a message matches them, since
-nobody reviewed them. Codex runs a hook only once you trust it, and Lanes never does
+starts. The facts Lanes picks out on its own (tagged `auto`) don't go
+there, since nobody reviewed them: they come up only when a message
+matches them. Codex runs a hook only once you trust it, and Lanes never does
 that for you: run `lanes codex <name>` once and choose **Trust all and
 continue**, or review them in ChatGPT's **Settings → Hooks**.
 
 These files can be links, for example into a dotfiles folder. If another
 lane, or Claude Code or Codex outside Lanes, reads the same file, Lanes
-leaves it alone and `lanes memory on` says so: the hooks and notes would
-reach them with this lane's memory. The memory server still works there.
+keeps the hooks and notes out of it, takes out what it had added, and
+`lanes memory on` says so: they would reach the others with this lane's
+memory and account. The memory server still works there.
 
 The memories are markdown files, one per fact, in
 `~/Library/Application Support/Lanes/memory/<color>/`. Read, edit or delete

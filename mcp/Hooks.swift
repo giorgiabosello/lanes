@@ -20,8 +20,8 @@
 //       Writes the color's memory into a marked section of the lane's
 //       CLAUDE.md or AGENTS.md, which every session loads at its start.
 //   lanes-mcp shared --lane <folder> <file>
-//       Exits 0 when another lane, or Claude Code or Codex outside Lanes,
-//       reads the same file: bin/lanes then leaves its hooks out of it.
+//       Prints "shared" when another lane, or Claude Code or Codex outside
+//       Lanes, reads the same file: bin/lanes then keeps its hooks out of it.
 //
 // A hook never fails the user's turn: every error is swallowed. Under
 // LANES_MEMORY_EXTRACTOR (the extractor's own session) the hooks do nothing.
@@ -34,14 +34,20 @@ enum Hooks {
         let mode = args.count > 2 ? args[2] : ""
         let lanes = value(after: "--lanes", in: args) ?? ""
         let lane = server.lane
-        if args[1] == "shared" { return lane.exists && args.count > 2 && shared(args[args.count - 1], server: server) ? 0 : 1 }
         guard lane.exists else { return 0 }
         switch (args[1], mode) {
+        case ("shared", _):
+            // Printed, not an exit code: an older lanes-mcp without this mode
+            // runs as a server and exits 0 too.
+            if let file = args.last, shared(file, server: server) { print("shared") }
+        // Not in a file another lane or app reads too: these hooks would run
+        // there with this lane's memory and account, until bin/lanes takes
+        // them out at the next launch.
         case ("hook", "prompt"):
-            guard env["LANES_MEMORY_EXTRACTOR"] == nil else { return 0 }
+            guard env["LANES_MEMORY_EXTRACTOR"] == nil, !shared(hooksFile(server), server: server) else { return 0 }
             prompt(server: server)
         case ("hook", "stop"):
-            guard env["LANES_MEMORY_EXTRACTOR"] == nil else { return 0 }
+            guard env["LANES_MEMORY_EXTRACTOR"] == nil, !shared(hooksFile(server), server: server) else { return 0 }
             stop(server: server, lanes: lanes)
         case ("extract", _):
             if let job = args.last, job.hasSuffix(".json") { extract(server: server, lanes: lanes, job: job) }
@@ -209,6 +215,12 @@ enum Hooks {
                                           : server.lane.dir + "/claude-config/CLAUDE.md"
     }
 
+    // The file with the hooks, as memory_hooks_file in bin/lanes.
+    static func hooksFile(_ server: Server) -> String {
+        server.lane.provider == "chatgpt" ? server.lane.dir + "/codex-home/hooks.json"
+                                          : server.lane.dir + "/claude-config/settings.json"
+    }
+
     // Writes only when the section changes; a file that would end up empty
     // and didn't exist before isn't created. A file that's a link (dotfiles
     // kept in a repo) stays one: its target is written. A file that's there
@@ -216,7 +228,7 @@ enum Hooks {
     // A file another lane or app reads too only loses Lanes' section.
     static func snapshot(server: Server, clear: Bool) {
         let clear = clear || shared(snapshotFile(server), server: server)
-        let file = URL(fileURLWithPath: snapshotFile(server)).resolvingSymlinksInPath().path
+        let file = canonical(snapshotFile(server))
         let old = (try? String(contentsOfFile: file, encoding: .utf8))
         if old == nil && FileManager.default.fileExists(atPath: file) { return }
         let new = MemoryHooks.snapshot(old ?? "", memories: clear ? [] : server.store.all())
@@ -234,16 +246,44 @@ enum Hooks {
     // link to it, its target, or both links into one dotfiles folder.
     // What Lanes writes there would reach them, with this lane's color and
     // account, so Lanes keeps its hooks and snapshot out of such a file.
+    // A hard link is the same file too.
     static func shared(_ path: String, server: Server) -> Bool {
-        let resolve = { (p: String) in URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
-        let mine = resolve(path)
+        let mine = canonical(path), mineID = fileID(mine)
         let profiles = server.lanesDir + "/profiles"
         var dirs = [server.home + "/.claude", server.home + "/.codex"]
         for folder in (try? FileManager.default.contentsOfDirectory(atPath: profiles)) ?? [] where folder != server.lane.folder {
             dirs += [profiles + "/" + folder + "/claude-config", profiles + "/" + folder + "/codex-home"]
         }
         let names = ["CLAUDE.md", "AGENTS.md", "settings.json", "hooks.json"]
-        return dirs.contains { dir in names.contains { resolve(dir + "/" + $0) == mine } }
+        return dirs.contains { dir in
+            names.contains {
+                let other = canonical(dir + "/" + $0)
+                return other == mine || (mineID != nil && fileID(other) == mineID)
+            }
+        }
+    }
+
+    // The path with every link in it followed, also when the file itself
+    // doesn't exist yet: resolvingSymlinksInPath leaves such a path as it
+    // is, so a folder linked into dotfiles would go unnoticed until its
+    // first file is written. A dangling link gives its target.
+    static func canonical(_ path: String, depth: Int = 0) -> String {
+        var p = URL(fileURLWithPath: path).standardized.path
+        for _ in 0..<16 {
+            guard let dest = try? FileManager.default.destinationOfSymbolicLink(atPath: p) else { break }
+            p = URL(fileURLWithPath: dest, relativeTo: URL(fileURLWithPath: (p as NSString).deletingLastPathComponent, isDirectory: true))
+                .standardized.path
+        }
+        let parent = (p as NSString).deletingLastPathComponent
+        guard parent != p, parent != "/", depth < 64 else { return p }
+        return (canonical(parent, depth: depth + 1) as NSString).appendingPathComponent((p as NSString).lastPathComponent)
+    }
+
+    static func fileID(_ path: String) -> [Int]? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path),
+              let dev = (a[.deviceIdentifier] as? NSNumber)?.intValue,
+              let ino = (a[.systemFileNumber] as? NSNumber)?.intValue else { return nil }
+        return [dev, ino]
     }
 
     static func readInput() -> [String: Any]? {
