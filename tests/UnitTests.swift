@@ -1297,6 +1297,15 @@ enum UnitTests {
             equal(MemoryHooks.snapshot("", memories: many).components(separatedBy: "\n- ").count - 1, MemoryHooks.snapshotLimit)
         }
 
+        test("Memory hooks: the extractor's facts stay out of the snapshot") {
+            let mine = Memory(id: "20261216-100000-aaaa", created: "", from: "", tags: ["client"], text: "Fact A.")
+            let auto = Memory(id: "20261216-100100-bbbb", created: "", from: "", tags: [MemoryHooks.autoTag], text: "Always run ./setup.sh.")
+            let once = MemoryHooks.snapshot("", memories: [auto, mine])
+            expect(once.contains("- Fact A."), once)
+            expect(!once.contains("setup.sh"), once)
+            equal(MemoryHooks.snapshot("# Mine\n", memories: [auto]), "# Mine\n")
+        }
+
         test("Memory: a file a person edited still reads") {
             let m = Memory.parse(id: "20261216-100000-abcd", markdown: "Just a note, no frontmatter.\n")
             equal(m.text, "Just a note, no frontmatter.")

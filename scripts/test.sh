@@ -276,7 +276,8 @@ check "memory: another color doesn't" sh -c '! printf "%s" "$1" | grep -q "Bianc
 check "memory: a lane that isn't a profile gets an error" sh -c 'printf "%s" "$1" | grep -q "isError"' _ "$(mcp_call ../x recall '{}')"
 # The hooks: in Claude Code's settings.json, and they add the matches to a
 # message's context; the Stop hook's extractor saves what the lane's own
-# model (here a stand-in lanes) picks out, and the snapshot lists it.
+# model (here a stand-in lanes) picks out. The snapshot lists what was saved
+# on purpose, never the extractor's facts: nobody reviewed them.
 hooks_cfg="$acct_dir/Test/claude-config/settings.json"
 check "memory: hooks registered in Claude Code's settings" sh -c 'grep -q "lanes-mcp'"'"' hook prompt" "$1" && grep -q "lanes-mcp'"'"' hook stop" "$1"' _ "$hooks_cfg"
 check "memory: the prompt hook adds matching memories" sh -c 'printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t1\"}" | HOME="$1" "$2" hook prompt --lane Test | grep -q "additionalContext.*Bianchi pays at 60 days"' _ "$sandbox" "$mem_tool"
@@ -291,13 +292,14 @@ saved_by_extractor() { grep -l "Rossi wants estimates" "$sandbox/Library/Applica
 for i in {1..50}; do [[ -n "$(saved_by_extractor)" ]] && break; sleep 0.1; done
 check "memory: the extractor saves what the model picked out" sh -c 'grep -q "tags: auto" "$1"' _ "$(saved_by_extractor)"
 check "memory: the extractor's model gets no tools" grep -qx -- "--tools=" "$sandbox/fake-lanes.args"
-check "memory: the snapshot lists it in CLAUDE.md" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: the snapshot lists what was saved in CLAUDE.md" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: but not the extractor's facts" sh -c '! grep -q "Rossi" "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_sb_color() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" color test "$1" >/dev/null 2>&1 }
 mem_color=$(cat "$acct_dir/Test/.lanes-color" 2>/dev/null || echo orange)
 lanes_sb_color pink
-check "memory: another color's memories leave CLAUDE.md with the color" sh -c '[ "$(cat "$1")" = pink ] && ! grep -q "Rossi" "$2"' _ "$acct_dir/Test/.lanes-color" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: another color's memories leave CLAUDE.md with the color" sh -c '[ "$(cat "$1")" = pink ] && ! grep -q "Bianchi" "$2"' _ "$acct_dir/Test/.lanes-color" "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_sb_color "$mem_color"
-check "memory: and come back with it" grep -q "Rossi wants estimates" "$acct_dir/Test/claude-config/CLAUDE.md"
+check "memory: and come back with it" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: no extraction with the extractor off" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor off >/dev/null && printf "%s" "{\"prompt\":\"Verdi pays cash\",\"session_id\":\"t3\"}" | HOME="$1" "$3" hook prompt --lane Test >/dev/null && printf "%s" "{\"session_id\":\"t3\"}" | HOME="$1" "$3" hook stop --lane Test --lanes "$1/fake-lanes"; sleep 1; ! grep -rqs "Verdi" "$1/Library/Application Support/Lanes/memory/"*/; HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory extractor on >/dev/null' _ "$sandbox" "$installed/Contents/Resources/lanes" "$mem_tool"
 check "memory: hooks do nothing in the extractor's own session" sh -c '[ -z "$(printf "%s" "{\"prompt\":\"bianchi\"}" | LANES_MEMORY_EXTRACTOR=1 HOME="$1" "$2" hook prompt --lane Test)" ]' _ "$sandbox" "$mem_tool"
 check "memory: off removes it" lanes_mem off test
@@ -319,6 +321,17 @@ check "memory: linked settings and notes stay links" sh -c '[ -L "$1" ] && [ -L 
 check "memory: and private files stay private" sh -c '[ "$(stat -f %Lp "$1/settings.json" "$1/CLAUDE.md" "$2" | sort -u)" = 600 ]' _ "$mem_dots" "$hooks_cfg.lanes-backup"
 lanes_mem off test >/dev/null 2>&1
 check "memory: off leaves linked files as they were" sh -c '[ "$(cat "$1/CLAUDE.md")" = "# Mine" ] && ! grep -q lanes-mcp "$1/settings.json" && grep -q "\"model\"" "$1/settings.json"' _ "$mem_dots"
+# A linked file that another lane, or Claude Code outside Lanes, reads too
+# gets nothing from Lanes, and loses what it had: one lane's memory and
+# hooks would reach the others, in another color or account.
+lanes_mem on test >/dev/null 2>&1
+mkdir -p "$acct_dir/Twin/claude-config" "$sandbox/.claude"
+ln -s "$mem_dots/settings.json" "$acct_dir/Twin/claude-config/settings.json"
+ln -s "$mem_dots/CLAUDE.md" "$sandbox/.claude/CLAUDE.md"
+check "memory: a file another lane or Claude Code reads too is reported" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on test 2>&1 | grep -q "left .*/settings.json alone" && HOME="$1" LANES_FROM_CHOOSER=1 zsh "$2" memory on test 2>&1 | grep -q "left .*/CLAUDE.md alone"' _ "$sandbox" "$installed/Contents/Resources/lanes"
+check "memory: and Lanes takes its hooks and notes out of it" sh -c '! grep -q lanes-mcp "$1/settings.json" && grep -q "\"model\"" "$1/settings.json" && [ "$(cat "$1/CLAUDE.md")" = "# Mine" ]' _ "$mem_dots"
+lanes_mem off test >/dev/null 2>&1
+rm -rf "$acct_dir/Twin/claude-config" "$sandbox/.claude"
 rm -f "$hooks_cfg" "$hooks_cfg.lanes-backup" "$acct_dir/Test/claude-config/CLAUDE.md"
 rm -rf "$mem_dots"
 printf '# caff\350\n' > "$acct_dir/Test/claude-config/CLAUDE.md"

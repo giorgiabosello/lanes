@@ -13,11 +13,15 @@
 //       snapshot, and starts `extract` in the background on the message.
 //   lanes-mcp extract --lane <folder> --lanes <path> <job>
 //       Asks the lane's own vendor (`lanes claude`, `lanes codex`) for the
-//       durable facts in the message, and saves the new ones, tagged auto.
+//       durable facts in the message, and saves the new ones, tagged auto
+//       (they stay out of the snapshot: see MemoryHooks.autoTag).
 //       A Claude conversation never goes to OpenAI, or the other way round.
 //   lanes-mcp snapshot --lane <folder> [--clear]
 //       Writes the color's memory into a marked section of the lane's
 //       CLAUDE.md or AGENTS.md, which every session loads at its start.
+//   lanes-mcp shared --lane <folder> <file>
+//       Exits 0 when another lane, or Claude Code or Codex outside Lanes,
+//       reads the same file: bin/lanes then leaves its hooks out of it.
 //
 // A hook never fails the user's turn: every error is swallowed. Under
 // LANES_MEMORY_EXTRACTOR (the extractor's own session) the hooks do nothing.
@@ -30,6 +34,7 @@ enum Hooks {
         let mode = args.count > 2 ? args[2] : ""
         let lanes = value(after: "--lanes", in: args) ?? ""
         let lane = server.lane
+        if args[1] == "shared" { return lane.exists && args.count > 2 && shared(args[args.count - 1], server: server) ? 0 : 1 }
         guard lane.exists else { return 0 }
         switch (args[1], mode) {
         case ("hook", "prompt"):
@@ -173,9 +178,8 @@ enum Hooks {
         }
         let facts = MemoryHooks.facts(from: output)
         for fact in facts {
-            _ = try? store.remember(fact, tags: ["auto"], from: server.lane.label)
+            _ = try? store.remember(fact, tags: [MemoryHooks.autoTag], from: server.lane.label)
         }
-        if !facts.isEmpty { snapshot(server: server, clear: false) }
     }
 
     // Runs a tool to the end, at most three minutes, and returns its stdout.
@@ -209,7 +213,9 @@ enum Hooks {
     // and didn't exist before isn't created. A file that's a link (dotfiles
     // kept in a repo) stays one: its target is written. A file that's there
     // but can't be read as UTF-8 is left alone, or its text would be lost.
+    // A file another lane or app reads too only loses Lanes' section.
     static func snapshot(server: Server, clear: Bool) {
+        let clear = clear || shared(snapshotFile(server), server: server)
         let file = URL(fileURLWithPath: snapshotFile(server)).resolvingSymlinksInPath().path
         let old = (try? String(contentsOfFile: file, encoding: .utf8))
         if old == nil && FileManager.default.fileExists(atPath: file) { return }
@@ -219,6 +225,25 @@ enum Hooks {
         try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent,
                                                  withIntermediateDirectories: true)
         try? Data(new.utf8).write(to: URL(fileURLWithPath: file), options: .atomic)
+    }
+
+    // ---- files read by more than one lane ----
+
+    // True when `path`, one of the lane's files, is the same file as one
+    // that another lane, or Claude Code or Codex outside Lanes, reads: a
+    // link to it, its target, or both links into one dotfiles folder.
+    // What Lanes writes there would reach them, with this lane's color and
+    // account, so Lanes keeps its hooks and snapshot out of such a file.
+    static func shared(_ path: String, server: Server) -> Bool {
+        let resolve = { (p: String) in URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
+        let mine = resolve(path)
+        let profiles = server.lanesDir + "/profiles"
+        var dirs = [server.home + "/.claude", server.home + "/.codex"]
+        for folder in (try? FileManager.default.contentsOfDirectory(atPath: profiles)) ?? [] where folder != server.lane.folder {
+            dirs += [profiles + "/" + folder + "/claude-config", profiles + "/" + folder + "/codex-home"]
+        }
+        let names = ["CLAUDE.md", "AGENTS.md", "settings.json", "hooks.json"]
+        return dirs.contains { dir in names.contains { resolve(dir + "/" + $0) == mine } }
     }
 
     static func readInput() -> [String: Any]? {

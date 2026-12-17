@@ -22,7 +22,7 @@ enum LanesMCP {
         if args.contains("--version") { print(Server.version); return }
         let server = Server(lane: lane)
         // Hooks and the extractor (mcp/Hooks.swift); otherwise the server.
-        if args.count > 1, ["hook", "extract", "snapshot"].contains(args[1]) {
+        if args.count > 1, ["hook", "extract", "snapshot", "shared"].contains(args[1]) {
             exit(Hooks.run(args, server: server))
         }
         while let line = readLine(strippingNewline: true) {
@@ -65,14 +65,15 @@ struct Lane {
 
 struct Server {
     static let version = "1.1.0"
+    let home: String
     let lanesDir: String
     let lane: Lane
 
     init(lane folder: String, home: String? = nil) {
         // HOME first, so tests can run in a throwaway home; NSHomeDirectory()
         // ignores it.
-        let home = home ?? ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
-        lanesDir = home + "/Library/Application Support/Lanes"
+        self.home = home ?? ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        lanesDir = self.home + "/Library/Application Support/Lanes"
         lane = Lane(folder: folder, dir: lanesDir + "/profiles/" + folder)
     }
 
