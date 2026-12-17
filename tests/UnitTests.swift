@@ -1247,6 +1247,13 @@ enum UnitTests {
             try teal.forget(a.id)
             equal(teal.all().map(\.id), [b.id])
             expect((try? teal.forget(a.id)) == nil)
+            // Two facts in the same second with the same suffix: both kept.
+            let t1 = iso("2026-12-16T11:00:00Z")
+            let c = try teal.remember("First.", from: "x", now: t1, suffix: 0xffff)
+            let d = try teal.remember("Second.", from: "x", now: t1, suffix: 0xffff)
+            equal(c.id.suffix(4), "ffff")
+            equal(d.id.suffix(4), "0000")
+            equal(Set(teal.all().map(\.text)), ["Estimates go in person-days.", "First.", "Second."])
         }
 
         test("Memory: lanes memory --tsv, per lane") {

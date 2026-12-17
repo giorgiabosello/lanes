@@ -167,20 +167,25 @@ enum Hooks {
         try? FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
         let ref = "\(server.lane.provider):\(server.lane.name)"
         var output = ""
+        // The prompt goes on stdin, never in the arguments: any user of this
+        // Mac can read those with ps while the extractor runs.
         if server.lane.provider == "chatgpt" {
             let out = cwd + "/last-\(getpid()).txt"
             _ = runCapturing("/bin/zsh", [lanes, "codex", ref, "--", "exec", "--ephemeral", "--skip-git-repo-check",
-                                          "-s", "read-only", "-o", out, ask], cwd: cwd)
+                                          // As for Claude below: none of the lane's MCP servers
+                                          // (config.toml; the sign-in is still the lane's) or hooks.
+                                          "--ignore-user-config", "-c", "features.codex_hooks=false",
+                                          "-s", "read-only", "-o", out, "-"], cwd: cwd, input: ask)
             output = (try? String(contentsOfFile: out, encoding: .utf8)) ?? ""
             unlink(out)
         } else {
-            output = runCapturing("/bin/zsh", [lanes, "claude", ref, "--", "-p", ask, "--model", "haiku",
+            output = runCapturing("/bin/zsh", [lanes, "claude", ref, "--", "-p", "--model", "haiku",
                                                "--no-session-persistence", "--strict-mcp-config",
                                                // No tools: the message is only read, and the lane's own
                                                // permissions could let it run something.
                                                "--tools=",
                                                #"--mcp-config={"mcpServers":{}}"#,
-                                               #"--settings={"disableAllHooks":true}"#], cwd: cwd)
+                                               #"--settings={"disableAllHooks":true}"#], cwd: cwd, input: ask)
         }
         let facts = MemoryHooks.facts(from: output)
         for fact in facts {
@@ -188,8 +193,9 @@ enum Hooks {
         }
     }
 
-    // Runs a tool to the end, at most three minutes, and returns its stdout.
-    static func runCapturing(_ tool: String, _ args: [String], cwd: String) -> String {
+    // Runs a tool to the end, at most three minutes, with `input` on its
+    // stdin, and returns its stdout.
+    static func runCapturing(_ tool: String, _ args: [String], cwd: String, input: String = "") -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
@@ -197,8 +203,18 @@ enum Hooks {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        p.standardInput = FileHandle.nullDevice
+        let stdin = Pipe()
+        p.standardInput = stdin
         do { try p.run() } catch { return "" }
+        // From another thread: a prompt bigger than the pipe's buffer would
+        // otherwise wait on a tool that waits on us to read its output. If
+        // the tool quits before reading it all, the write fails with EPIPE
+        // instead of a SIGPIPE that kills this process.
+        signal(SIGPIPE, SIG_IGN)
+        DispatchQueue.global().async {
+            try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try? stdin.fileHandleForWriting.close()
+        }
         let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 180, execute: killer)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()

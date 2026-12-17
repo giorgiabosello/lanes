@@ -283,7 +283,11 @@ check "memory: hooks registered in Claude Code's settings" sh -c 'grep -q "lanes
 check "memory: the prompt hook adds matching memories" sh -c 'printf "%s" "{\"prompt\":\"what about bianchi\",\"session_id\":\"t1\"}" | HOME="$1" "$2" hook prompt --lane Test | grep -q "additionalContext.*Bianchi pays at 60 days"' _ "$sandbox" "$mem_tool"
 print -r -- '#!/bin/sh
 printf "%s\n" "$@" > "$0.args"
-echo "[\"Rossi wants estimates in person-days.\"]"' > "$sandbox/fake-lanes"
+cat > "$0.stdin"
+out="" prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+answer="[\"Rossi wants estimates in person-days.\"]"
+if [ -n "$out" ]; then echo "$answer" > "$out"; else echo "$answer"; fi' > "$sandbox/fake-lanes"
 chmod +x "$sandbox/fake-lanes"
 printf '%s' '{"prompt":"Rossi wants estimates in person-days","session_id":"t2"}' | HOME="$sandbox" "$mem_tool" hook prompt --lane Test >/dev/null
 printf '%s' '{"session_id":"t2"}' | HOME="$sandbox" "$mem_tool" hook stop --lane Test --lanes "$sandbox/fake-lanes"
@@ -292,6 +296,17 @@ saved_by_extractor() { grep -l "Rossi wants estimates" "$sandbox/Library/Applica
 for i in {1..50}; do [[ -n "$(saved_by_extractor)" ]] && break; sleep 0.1; done
 check "memory: the extractor saves what the model picked out" sh -c 'grep -q "tags: auto" "$1"' _ "$(saved_by_extractor)"
 check "memory: the extractor's model gets no tools" grep -qx -- "--tools=" "$sandbox/fake-lanes.args"
+check "memory: the message goes on stdin, not in the arguments" sh -c 'grep -q "Rossi wants" "$1.stdin" && ! grep -q "Rossi" "$1.args"' _ "$sandbox/fake-lanes"
+# ChatGPT's extractor: the same, without the lane's MCP servers or hooks.
+mkdir -p "$acct_dir/Gpt"
+print chatgpt > "$acct_dir/Gpt/.lanes-provider"
+cp "$acct_dir/Test/.lanes-color" "$acct_dir/Gpt/.lanes-color" 2>/dev/null || true
+rm -f "$sandbox/fake-lanes.args"
+printf '%s' '{"prompt":"Neri wants invoices by email","session_id":"g1"}' | HOME="$sandbox" "$mem_tool" hook prompt --lane Gpt >/dev/null
+printf '%s' '{"session_id":"g1"}' | HOME="$sandbox" "$mem_tool" hook stop --lane Gpt --lanes "$sandbox/fake-lanes"
+for i in {1..50}; do grep -q "Neri" "$sandbox/fake-lanes.stdin" 2>/dev/null && break; sleep 0.1; done
+check "memory: ChatGPT's extractor skips the lane's config and hooks" sh -c 'grep -qx -- --ignore-user-config "$1.args" && grep -qx -- features.codex_hooks=false "$1.args" && grep -q "Neri wants" "$1.stdin" && ! grep -q "Neri" "$1.args"' _ "$sandbox/fake-lanes"
+rm -rf "$acct_dir/Gpt"
 check "memory: the snapshot lists what was saved in CLAUDE.md" grep -q "Bianchi pays at 60 days" "$acct_dir/Test/claude-config/CLAUDE.md"
 check "memory: but not the extractor's facts" sh -c '! grep -q "Rossi" "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
 lanes_sb_color() { HOME="$sandbox" LANES_WATCH_LABEL="$label" LANES_FROM_CHOOSER=1 zsh "$installed/Contents/Resources/lanes" color test "$1" >/dev/null 2>&1 }
@@ -305,7 +320,7 @@ check "memory: hooks do nothing in the extractor's own session" sh -c '[ -z "$(p
 check "memory: off removes it" lanes_mem off test
 check "memory: and its hooks" sh -c '! grep -q lanes-mcp "$1"' _ "$hooks_cfg"
 check "memory: and the snapshot" sh -c '! grep -q lanes-memory "$1"' _ "$acct_dir/Test/claude-config/CLAUDE.md"
-rm -f "$sandbox/fake-lanes" "$sandbox/fake-lanes.args"
+rm -f "$sandbox/fake-lanes" "$sandbox/fake-lanes.args" "$sandbox/fake-lanes.stdin"
 # Settings and notes that are links into a dotfiles folder stay links, with
 # their permissions; notes that aren't UTF-8 are left as they are.
 mem_dots="$sandbox/dots"
