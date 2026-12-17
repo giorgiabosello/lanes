@@ -145,14 +145,33 @@ enum ChatGPTUsage {
                 return (path, (try? fm.attributesOfItem(atPath: path)[.modificationDate] as? Date) ?? .distantPast)
             }
             .sorted { $0.at > $1.at }.prefix(5)
-        let readings = files.compactMap { f -> LocalReading? in
-            guard let text = try? String(contentsOfFile: f.path, encoding: .utf8) else { return nil }
-            for line in text.split(separator: "\n").reversed() where line.contains("\"rate_limits\"") {
-                if let r = localReading(Data(line.utf8)) { return r }
-            }
-            return nil
-        }
+        let readings = files.compactMap { lastReading(in: $0.path) }
         return readings.max { $0.t < $1.t }
+    }
+
+    // The file's last line that's a reading. A session log grows to tens of
+    // MB and its last reading is near the end, so it's read backwards, a
+    // chunk at a time, and only as far as that line.
+    static func lastReading(in path: String, chunk: Int = 64 * 1024) -> LocalReading? {
+        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? h.close() }
+        guard var end = try? h.seekToEnd() else { return nil }
+        let marker = Data("\"rate_limits\"".utf8)
+        // The start of a line cut by the chunk's edge, completed by the next
+        // chunk read, which comes before it in the file.
+        var cut = Data()
+        while end > 0 {
+            let start = end > UInt64(chunk) ? end - UInt64(chunk) : 0
+            guard (try? h.seek(toOffset: start)) != nil,
+                  let data = try? h.read(upToCount: Int(end - start)) else { return nil }
+            var lines = (data + cut).split(separator: 0x0A, omittingEmptySubsequences: false)
+            cut = start > 0 && !lines.isEmpty ? Data(lines.removeFirst()) : Data()
+            for line in lines.reversed() where line.range(of: marker) != nil {
+                if let r = localReading(Data(line)) { return r }
+            }
+            end = start
+        }
+        return nil
     }
 
     // One token_count line: {"timestamp": "…", "payload": {"rate_limits":

@@ -408,24 +408,48 @@ install_helper() {
 }
 
 # Runs "$@" holding lock $1 (a directory), so only one caller at a time does
-# it. A lock whose holder died is taken over after two minutes, and a caller
-# that waited that long goes ahead anyway. "$@" runs with errexit off, so
-# it checks its own steps.
+# it. The lock keeps its holder's pid: it's taken over only when that
+# process is gone, or, with no pid in it, after two minutes. A caller that
+# has waited two minutes on a live holder fails instead of going ahead, and
+# only the holder removes the lock. "$@" runs with errexit off, so it checks
+# its own steps.
 with_lock() {
-  local lock="$1" i rc=0
+  local lock="$1" i rc=0 me pid=""
   shift
+  # Not $$: in a $(…) subshell that's the parent's pid.
+  zmodload -F zsh/system p:sysparams
+  me=$sysparams[pid]
   mkdir -p "${lock:h}" 2>/dev/null || true
   for i in {1..600}; do
-    mkdir "$lock" 2>/dev/null && break
-    if [[ -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; then
-      rm -rf "$lock"
+    if mkdir "$lock" 2>/dev/null; then
+      print -r -- "$me" > "$lock/pid"
+      "$@" || rc=$?
+      rm -f "$lock/pid"
+      rmdir "$lock" 2>/dev/null || true
+      return $rc
+    fi
+    pid=""
+    if [[ -r "$lock/pid" ]]; then
+      pid=$(<"$lock/pid")
+    fi
+    if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null ||
+       [[ -z "$pid" && -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; then
+      # Moved aside first, so two waiters can't both take it over: only one
+      # mv wins. One that moved a lock taken meanwhile puts it back.
+      # (mv into a folder that exists would move it inside, hence the -e.)
+      rm -rf "$lock.stale.$me"
+      if mv "$lock" "$lock.stale.$me" 2>/dev/null; then
+        if [[ "$(cat "$lock.stale.$me/pid" 2>/dev/null)" != "$pid" && ! -e "$lock" ]]; then
+          mv "$lock.stale.$me" "$lock" 2>/dev/null || true
+        fi
+        rm -rf "$lock.stale.$me"
+      fi
       continue
     fi
     sleep 0.2
   done
-  "$@" || rc=$?
-  rmdir "$lock" 2>/dev/null || true
-  return $rc
+  warn "Another lanes command is still busy (${pid:+pid $pid, }$lock). Try again in a moment."
+  return 1
 }
 
 # Writes the helper .app bundle to $1. Needs swiftc.
@@ -3251,18 +3275,28 @@ cmd_rename() {
     err "'$old' is running. Quit it first: its app is renamed too."
   old_launcher=$(launcher_of_profile "$data_dir")
   old_clone=$(clone_of_profile "$data_dir")
+  # The new paths come from the new name, which is kept only once the clone
+  # has moved: a failed move leaves the profile under its old name, with
+  # its clone and launcher.
   set_display_of_profile "$data_dir" "$new"
   new_launcher=$(launcher_of_profile "$data_dir")
   new_clone=$(clone_of_profile "$data_dir")
+  set_display_of_profile "$data_dir" "$old"
   if [[ -d "$old_clone" ]]; then
-    rm -rf "$new_clone"
-    mv "$old_clone" "$new_clone"
-    [[ -f "$(icon_stamp "$old_clone")" ]] && mv "$(icon_stamp "$old_clone")" "$(icon_stamp "$new_clone")"
+    rm -rf "$new_clone" 2>/dev/null || true
+    # Still there, mv would put the clone inside it.
+    [[ ! -e "$new_clone" ]] && mv "$old_clone" "$new_clone" 2>/dev/null ||
+      err "Couldn't rename the profile's app clone ($old_clone), so '$old' keeps its name. If $(provider_value "$provider" name)'s updater left it owned by root: sudo rm -rf '$old_clone', then try again."
+    if [[ -f "$(icon_stamp "$old_clone")" ]]; then
+      mv "$(icon_stamp "$old_clone")" "$(icon_stamp "$new_clone")" 2>/dev/null || true
+    fi
   fi
+  set_display_of_profile "$data_dir" "$new"
   if [[ -d "$old_launcher" ]]; then
-    rm -rf "$old_launcher"
+    # The new launcher first: if it can't be built, the old one still works.
     claude_app=$(find_provider_app "$provider")
     build_launcher "$data_dir" "$(color_of_profile "$data_dir")" "$claude_app" "$provider"
+    rm -rf "$old_launcher"
     ok "'$old' is now '$new'. Launcher: $new_launcher  (Spotlight: '${${new_launcher:t}%.app}')"
   else
     ok "'$old' is now '$new'."

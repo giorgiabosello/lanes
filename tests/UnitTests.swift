@@ -526,6 +526,17 @@ enum UnitTests {
             // Another limit (not the account's own) isn't read.
             let other = "{\"timestamp\":\"2026-11-27T00:00:00Z\",\"payload\":{\"rate_limits\":{\"limit_id\":\"x\",\"primary\":{\"used_percent\":1,\"window_minutes\":300}}}}"
             equal(ChatGPTUsage.localReading(Data(other.utf8)), nil)
+            // Read from the end in chunks: a reading cut by a chunk's edge,
+            // with longer lines after it, is still found, and it's the last.
+            let big = home + "/big.jsonl"
+            let filler = "{\"timestamp\":\"2026-11-27T00:00:00Z\",\"payload\":{\"text\":\"" + String(repeating: "x", count: 300) + "\"}}\n"
+            let early = "{\"timestamp\":\"2026-11-27T01:00:00Z\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":5,\"window_minutes\":300}}}}\n"
+            try Data((early + resumed + String(repeating: filler, count: 3)).utf8).write(to: URL(fileURLWithPath: big))
+            for size in [7, 64, 100, 1 << 16] {
+                equal(ChatGPTUsage.lastReading(in: big, chunk: size)?.limits.map(\.used), [42])
+            }
+            try Data(String(repeating: filler, count: 2).utf8).write(to: URL(fileURLWithPath: big))
+            equal(ChatGPTUsage.lastReading(in: big, chunk: 64), nil)
         }
 
         test("Window labels for windows a provider doesn't name") {

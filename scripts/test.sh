@@ -130,6 +130,14 @@ check "rename: not onto another profile of that app" sh -c '! HOME="$1" LANES_FR
 check "rename: back into the shared name" lanes_two rename office work
 check "rename: shared again" sh -c '[ "$(HOME="$1" zsh bin/lanes list --refs | LC_ALL=C sort | tr "\n" " ")" = "Gpt chatgpt:Work claude:Work " ]' _ "$cli_home"
 check "rename: onto its folder's name drops .lanes-name" sh -c 'HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename gpt solo >/dev/null 2>&1 && grep -qx Solo "$2/Gpt/.lanes-name" && HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename solo gpt >/dev/null 2>&1 && [ ! -e "$2/Gpt/.lanes-name" ]' _ "$cli_home" "$profiles_dir"
+# A clone that can't move (here: something in the way that can't be
+# deleted) leaves the profile under its old name, with its clone.
+apps_dir="$cli_home/Library/Application Support/Lanes/apps"
+mkdir -p "$profiles_dir/Stuck" "$apps_dir/Claude Stuck.app" "$apps_dir/Claude Moved.app/x"
+chmod 555 "$apps_dir/Claude Moved.app"
+check "rename: a clone that can't move keeps the old name" sh -c '! HOME="$1" LANES_FROM_CHOOSER=1 zsh bin/lanes rename stuck moved 2>"$1/err" && grep -q "keeps its name" "$1/err" && [ ! -e "$2/Stuck/.lanes-name" ] && [ -d "$3/Claude Stuck.app" ]' _ "$cli_home" "$profiles_dir" "$apps_dir"
+chmod 755 "$apps_dir/Claude Moved.app"
+rm -rf "$profiles_dir/Stuck" "$apps_dir/Claude Stuck.app" "$apps_dir/Claude Moved.app"
 check "remove: doesn't guess" sh -c '! HOME="$1" zsh bin/lanes remove work --delete-data 2>/dev/null && [ -d "$2/Work" ] && [ -d "$3" ]' _ "$cli_home" "$profiles_dir" "$gw_dir"
 # ChatGPT keeps read-only folders in its profile; a link out of it is only unlinked.
 mkdir -p "$gw_dir/ro/sub" "$cli_home/outside" && touch "$gw_dir/ro/sub/f" "$cli_home/outside/f"
@@ -178,6 +186,19 @@ check "statusline off: removes it" sh -c 'HOME="$1" zsh bin/lanes statusline off
 check "whats-new: prints this version" sh -c 'zsh bin/lanes whats-new | head -1 | grep -qF "Lanes $1:"' _ "$version"
 check "whats-new: hides try comments" sh -c '! zsh bin/lanes whats-new | grep -q "<!--"'
 rm -rf "$cli_home"
+
+# with_lock, on its own: the lock keeps its holder's pid, a dead holder's
+# lock is taken over, and a live holder's isn't (here after 1s, not 2 min).
+lock_dir=${$(mktemp -d):A}
+lock_fn() { print -r -- 'warn() { print -u2 -- "$*" }'; sed -n '/^with_lock() {/,/^}/p' bin/lanes | sed 's/{1\.\.600}/{1..5}/' }
+print -r -- "$(lock_fn)" > "$lock_dir/fn.zsh"
+mkdir "$lock_dir/a.lock" && print 999999 > "$lock_dir/a.lock/pid"
+check "lock: a dead holder's lock is taken over" zsh -c 'source "$1/fn.zsh"; with_lock "$1/a.lock" true && [ ! -e "$1/a.lock" ]' _ "$lock_dir"
+sleep 30 & lock_holder=$!
+mkdir "$lock_dir/b.lock" && print $lock_holder > "$lock_dir/b.lock/pid"
+check "lock: a live holder's lock isn't, and nothing runs" zsh -c 'source "$1/fn.zsh"; ! with_lock "$1/b.lock" touch "$1/ran" 2>/dev/null && [ ! -e "$1/ran" ] && [ "$(cat "$1/b.lock/pid")" = "$2" ]' _ "$lock_dir" "$lock_holder"
+kill $lock_holder 2>/dev/null
+rm -rf "$lock_dir"
 if [[ "${1:-}" != "--no-build" ]]; then
   scripts/build.sh >/dev/null 2>&1 || { print -- "FAIL build"; exit 1 }
 fi
