@@ -35,6 +35,8 @@ LAUNCHER_DIR="$HOME/Applications"
 BUNDLE_PREFIX="io.github.pego.lanes"
 APP_NAME="Lanes"
 CACHE_DIR="$HOME/Library/Caches/Lanes"
+# with_lock's lock files. They stay: removing one could let two callers in.
+LOCK_DIR="$CACHE_DIR/locks"
 # GitHub releases: the source of `lanes update`, the app's updater and the
 # curl installer (site/install).
 RELEASES_URL="https://github.com/pego/lanes/releases"
@@ -362,7 +364,7 @@ ensure_tint_tool() {
   # made aside and swapped in, one caller at a time: callers used to delete
   # and copy the bundle over each other, or run it half-copied.
   if ! helper_current; then
-    with_lock "$CACHE_DIR/.helper.lock" install_helper || return 1
+    with_lock "$LOCK_DIR/helper.lock" install_helper || return 1
   fi
   [[ -x "$HELPER_TOOL" ]] || return 1
   print -- "$HELPER_TOOL"
@@ -407,49 +409,28 @@ install_helper() {
   rm -rf "$old"
 }
 
-# Runs "$@" holding lock $1 (a directory), so only one caller at a time does
-# it. The lock keeps its holder's pid: it's taken over only when that
-# process is gone, or, with no pid in it, after two minutes. A caller that
-# has waited two minutes on a live holder fails instead of going ahead, and
-# only the holder removes the lock. "$@" runs with errexit off, so it checks
-# its own steps.
+# Runs "$@" holding an exclusive lock on the file $1, so only one caller at
+# a time does it. The system drops the lock when its holder exits, even when
+# it's killed, so there's no stale lock to take over. A caller that has
+# waited two minutes on a live holder fails instead of going ahead. "$@"
+# runs with errexit off, so it checks its own steps.
 with_lock() {
-  local lock="$1" i rc=0 me pid=""
+  local lock="$1" fd="" i rc=0
   shift
-  # Not $$: in a $(…) subshell that's the parent's pid.
-  zmodload -F zsh/system p:sysparams
-  me=$sysparams[pid]
+  zmodload -F zsh/system b:zsystem
   mkdir -p "${lock:h}" 2>/dev/null || true
+  # Tried every 0.2s: flock -t waits in whole seconds, and -i needs zsh 5.9.
   for i in {1..600}; do
-    if mkdir "$lock" 2>/dev/null; then
-      print -r -- "$me" > "$lock/pid"
-      "$@" || rc=$?
-      rm -f "$lock/pid"
-      rmdir "$lock" 2>/dev/null || true
-      return $rc
-    fi
-    pid=""
-    if [[ -r "$lock/pid" ]]; then
-      pid=$(<"$lock/pid")
-    fi
-    if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null ||
-       [[ -z "$pid" && -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; then
-      # Moved aside first, so two waiters can't both take it over: only one
-      # mv wins. One that moved a lock taken meanwhile puts it back.
-      # (mv into a folder that exists would move it inside, hence the -e.)
-      rm -rf "$lock.stale.$me"
-      if mv "$lock" "$lock.stale.$me" 2>/dev/null; then
-        if [[ "$(cat "$lock.stale.$me/pid" 2>/dev/null)" != "$pid" && ! -e "$lock" ]]; then
-          mv "$lock.stale.$me" "$lock" 2>/dev/null || true
-        fi
-        rm -rf "$lock.stale.$me"
-      fi
-      continue
-    fi
+    { : >> "$lock" && zsystem flock -t 0 -f fd "$lock" } 2>/dev/null && break
     sleep 0.2
   done
-  warn "Another lanes command is still busy (${pid:+pid $pid, }$lock). Try again in a moment."
-  return 1
+  if [[ -z "$fd" ]]; then
+    warn "Another lanes command is still busy ($lock). Try again in a moment."
+    return 1
+  fi
+  "$@" || rc=$?
+  zsystem flock -u $fd
+  return $rc
 }
 
 # Writes the helper .app bundle to $1. Needs swiftc.
@@ -924,7 +905,7 @@ ensure_clone() {
       err "Profile app clone is not owned by you ($(provider_value "$provider" name)'s updater ran as root). Fix: sudo rm -rf '$clone'"
   fi
   mkdir -p "${clone:h}"
-  with_lock "$(icon_stamp "$clone").lock" refresh_clone "$@"
+  with_lock "$LOCK_DIR/icon-${clone:t}.lock" refresh_clone "$@"
 }
 
 # The clone is older than the installed app, or unreadable.
@@ -1709,13 +1690,13 @@ ensure_mcp_tool() {
     [[ -x "$MCP_TOOL" ]] || stale=1
     for f in "$src/app/Memory.swift" "$src"/mcp/*.swift(N); do [[ "$f" -nt "$MCP_TOOL" ]] && stale=1; done
     if (( stale )); then
-      with_lock "$CACHE_DIR/.mcp.lock" install_mcp_tool "" || return 1
+      with_lock "$LOCK_DIR/mcp.lock" install_mcp_tool "" || return 1
     fi
   else
     m=$(manager_app) && [[ -x "$m/Contents/Resources/$MCP_NAME" ]] && prebuilt="$m/Contents/Resources/$MCP_NAME"
     [[ -n "$prebuilt" ]] || { [[ -x "$MCP_TOOL" ]] && { print -r -- "$MCP_TOOL"; return 0 }; return 1 }
     if ! cmp -s "$prebuilt" "$MCP_TOOL"; then
-      with_lock "$CACHE_DIR/.mcp.lock" install_mcp_tool "$prebuilt" || return 1
+      with_lock "$LOCK_DIR/mcp.lock" install_mcp_tool "$prebuilt" || return 1
     fi
   fi
   [[ -x "$MCP_TOOL" ]] || return 1

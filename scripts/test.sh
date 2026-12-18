@@ -187,16 +187,19 @@ check "whats-new: prints this version" sh -c 'zsh bin/lanes whats-new | head -1 
 check "whats-new: hides try comments" sh -c '! zsh bin/lanes whats-new | grep -q "<!--"'
 rm -rf "$cli_home"
 
-# with_lock, on its own: the lock keeps its holder's pid, a dead holder's
-# lock is taken over, and a live holder's isn't (here after 1s, not 2 min).
+# with_lock, on its own: a killed holder's lock doesn't block, and a live
+# holder's lock does (here after 1s, not 2 min).
 lock_dir=${$(mktemp -d):A}
 lock_fn() { print -r -- 'warn() { print -u2 -- "$*" }'; sed -n '/^with_lock() {/,/^}/p' bin/lanes | sed 's/{1\.\.600}/{1..5}/' }
 print -r -- "$(lock_fn)" > "$lock_dir/fn.zsh"
-mkdir "$lock_dir/a.lock" && print 999999 > "$lock_dir/a.lock/pid"
-check "lock: a dead holder's lock is taken over" zsh -c 'source "$1/fn.zsh"; with_lock "$1/a.lock" true && [ ! -e "$1/a.lock" ]' _ "$lock_dir"
-sleep 30 & lock_holder=$!
-mkdir "$lock_dir/b.lock" && print $lock_holder > "$lock_dir/b.lock/pid"
-check "lock: a live holder's lock isn't, and nothing runs" zsh -c 'source "$1/fn.zsh"; ! with_lock "$1/b.lock" touch "$1/ran" 2>/dev/null && [ ! -e "$1/ran" ] && [ "$(cat "$1/b.lock/pid")" = "$2" ]' _ "$lock_dir" "$lock_holder"
+hold_lock() { zsh -c 'zmodload -F zsh/system b:zsystem; zmodload zsh/zselect; : >> "$1"; zsystem flock "$1"; touch "$1.held"; zselect -t 3000' _ "$1" & }
+wait_held() { local i; for i in {1..50}; do [[ -e "$1.held" ]] && return 0; sleep 0.1; done; return 1 }
+hold_lock "$lock_dir/a.lock"; lock_holder=$!
+wait_held "$lock_dir/a.lock"; kill -9 $lock_holder 2>/dev/null; wait $lock_holder 2>/dev/null || true
+check "lock: a killed holder's lock doesn't block" zsh -c 'source "$1/fn.zsh"; with_lock "$1/a.lock" touch "$1/ran-a" && [ -e "$1/ran-a" ]' _ "$lock_dir"
+hold_lock "$lock_dir/b.lock"; lock_holder=$!
+wait_held "$lock_dir/b.lock"
+check "lock: a live holder's lock isn't, and nothing runs" zsh -c 'source "$1/fn.zsh"; ! with_lock "$1/b.lock" touch "$1/ran-b" 2>/dev/null && [ ! -e "$1/ran-b" ]' _ "$lock_dir"
 kill $lock_holder 2>/dev/null
 rm -rf "$lock_dir"
 if [[ "${1:-}" != "--no-build" ]]; then
@@ -581,7 +584,7 @@ wait
 check "icons: concurrent first launches after an update all get their icon" sh -c 'for n in 1 2 3 4 5 6; do c="$1/Claude Up$n.app"; test -f "$c/Icon"$(printf "\r") && grep -qx "2 orange" "$1/.Claude Up$n.app.icon" || exit 1; done' _ "$icon_clones"
 check "  all colored, none plain" sh -c '! cat "$1"/up*.log | grep -q "Could not color\|Couldn.t color"' _ "$icons"
 check "  and the helper was replaced" sh -c 'test "$(stat -f %Sm -t %Y "$1/Contents/MacOS/Lanes Helper")" != 2000 && "$1/Contents/MacOS/Lanes Helper" focus 999999; [ $? = 3 ]' _ "$cached_icons"
-check "  with nothing left beside it" sh -c '[ "$(ls -A "$1")" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
+check "  with nothing left beside it" sh -c '[ "$(ls -A "$1" | grep -vx locks)" = "Lanes Helper.app" ]' _ "$icons/Library/Caches/Lanes"
 check "  and no half-swapped clone" no_leftovers
 launchctl bootout "gui/$(id -u)/$label-icons" 2>/dev/null
 rm -rf "$icons"
